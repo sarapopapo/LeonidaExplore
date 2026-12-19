@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 7;
+const APP_VER = 8;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const OGM = 'https://gta6.fbritoferreira.com/';
 const GTADB_URL = 'https://raw.githubusercontent.com/rolux/gtadb.org/main/map/data/6/landmarks.json';
@@ -134,7 +134,8 @@ function initMap() {
   const mob = innerWidth < 900;
   map.fitBounds([[-735, 240], [-340, 625]], { paddingTopLeft: [8, 70], paddingBottomRight: [mob ? 8 : 450, mob ? innerHeight * .47 : 8] });
   map.on('zoomend', () => { const r = rad(); layer.eachLayer(m => m.setRadius(r)); });
-  map.on('contextmenu', e => { S.here = { x: +e.latlng.lng.toFixed(1), y: +(-e.latlng.lat).toFixed(1) }; save(); setHere(); note('Posição marcada. Agora dá para perguntar "o que tem perto de mim".'); });
+  let lastHere = 0;
+  map.on('contextmenu', e => { if (Date.now() - lastHere < 1500) return; lastHere = Date.now(); S.here = { x: +e.latlng.lng.toFixed(1), y: +(-e.latlng.lat).toFixed(1) }; save(); setHere(); toast('Você está aqui. Pergunte à IA "o que tem perto de mim".'); });
 }
 function setHere() { if (hereM) { hereM.remove(); hereM = null; } if (S.here) hereM = L.marker(LL(S.here.x, S.here.y), { icon: L.divIcon({ className: '', html: '<div class="here"></div>', iconSize: [22, 22] }), interactive: false }).addTo(map); }
 function pass(r) {
@@ -198,6 +199,7 @@ addEventListener('resize', () => setDock(dState));
 setDock('half'); dock.classList.add('chat');
 function addMsg(cls, text) { const d = document.createElement('div'); d.className = 'm ' + cls; d.textContent = text; $('#thread').appendChild(d); d.scrollIntoView({ block: 'end' }); return d; }
 const note = t => addMsg('s', t);
+let toastT; function toast(t) { let el = $('#toast'); if (!el) { el = document.createElement('div'); el.id = 'toast'; document.body.appendChild(el); } el.textContent = t; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 2600); }
 const kname = k => (KINDS[k] || {}).pt || k;
 function rowHTML(r, sub) {
   return `<div class="row" data-id="${esc(r.i)}">${r.s ? `<img class="thumb" data-shot="${esc(r.i)}" alt="">` : `<span class="dot" style="background:${esc(col(r.k))}"></span>`}<div class="t"><b>${esc(r.n)}</b><small>${esc(sub || (kname(r.k) + (r.r ? ' · ' + r.r : r.a ? ' · ' + r.a : '') + (r.c ? ' · código ' + r.c : '')))}</small></div><button class="chk${S.done[r.i] ? ' on' : ''}" data-done="${esc(r.i)}" aria-label="Marcar como feito">${S.done[r.i] ? '✓' : ''}</button></div>`;
@@ -244,7 +246,7 @@ function openItem(id) {
   <div class="btns"><button class="btn p" data-done="${esc(r.i)}">${S.done[r.i] ? 'Feito ✓' : 'Marcar como feito'}</button><button class="btn" id="iNear">O que tem perto</button><button class="btn" id="iAsk">Perguntar à IA</button></div>`;
   if (r.s) setImg($('#iImg'), r);
   $('#iNear').onclick = () => showResults('Perto de ' + r.n, nearby(r.x, r.y, 8, null, 40).map(x => x.id));
-  $('#iAsk').onclick = () => { tab('chat'); $('#msg').value = `Sobre "${r.n}" (${r.i}): `; $('#msg').focus(); };
+  $('#iAsk').onclick = () => ask(`Me explica "${r.n}" (ponto ${r.i} do mapa): o que é, o que dá para fazer ali e dicas úteis.`);
 }
 
 /* ---------- busca manual ---------- */
@@ -315,7 +317,7 @@ function renderRoute(title) {
     `<div class="btns"><button class="btn s" id="rtOpt">Reordenar pelo caminho mais curto</button><button class="btn s p" id="rtSave">Salvar roteiro</button><button class="btn s" id="rtClr">Limpar</button></div><h3>Roteiros salvos</h3><div id="rtSaved"></div>`;
   hydrate($('#rotL'));
   $('#rtOpt').onclick = () => { const rs = route.filter(s => BY[s.id]); let cur = S.here || BY[rs[0].id]; const out = [], left = [...rs]; while (left.length) { let bi = 0, bd = 1e9; left.forEach((s, i) => { const r = BY[s.id], d = Math.hypot(r.x - cur.x, r.y - cur.y); if (d < bd) { bd = d; bi = i; } }); const s = left.splice(bi, 1)[0]; out.push(s); cur = BY[s.id]; } route = out; renderRoute(title + ' (reordenado pela distância)'); };
-  $('#rtSave').onclick = () => { S.routes.push({ id: 'r' + Date.now(), name: title || 'Roteiro', steps: route }); save(); renderRouteSaved(); note('Roteiro salvo.'); };
+  $('#rtSave').onclick = () => { S.routes.push({ id: 'r' + Date.now(), name: title || 'Roteiro', steps: route }); save(); renderRouteSaved(); toast('Roteiro salvo.'); };
   $('#rtClr').onclick = () => { route = []; renderRoute(); };
   renderRouteSaved();
 }
@@ -395,7 +397,9 @@ async function gfetch(path, body) {
   }
 }
 let modelTried = false;
+let lastCall = 0;
 async function gem(body, tries = 0) {
+  const gap = 2500 - (Date.now() - lastCall); if (gap > 0) await sleep(gap); lastCall = Date.now();
   const k = cfg.k; if (!k) throw Object.assign(new Error('Falta a chave do Gemini (aba Ajustes).'), { code: 'nokey' });
   if (!cfg.model) await pickModel(true);
   const r = await gfetch('models/' + cfg.model + ':generateContent', body);
@@ -405,7 +409,8 @@ async function gem(body, tries = 0) {
     const daily = ((j.error && j.error.details) || []).some(d => (d.violations || []).some(v => /PerDay/i.test(v.quotaId || '')));
     if ((daily && tries >= 1) || tries >= 5) throw Object.assign(new Error('O limite grátis do Gemini por hoje acabou para este modelo. Amanhã volta, ou troque o modelo em Ajustes. (Google: ' + msg.slice(0, 160) + ')'), { code: 'quota' });
     let wait = 20; const d = ((j.error && j.error.details) || []).find(x => x.retryDelay); if (d) wait = parseFloat(d.retryDelay) + 1;
-    status('Muitas perguntas seguidas; esperando ' + Math.round(wait) + ' s o limite grátis…'); await sleep(wait * 1000); return gem(body, tries + 1);
+    for (let t = Math.round(wait); t > 0; t--) { status('O plano grátis do Gemini limita pedidos por minuto. Continuo sozinho em ' + t + ' s…'); await sleep(1000); }
+    status('Continuando…'); return gem(body, tries + 1);
   }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error((j.error && j.error.message) || ('erro ' + r.status));
@@ -477,7 +482,7 @@ async function ask(q, force, img) {
   try {
     const a = await agent(q, img);
     let out = a.json;
-    if (out && cfg.check && (a.ev.length || img)) { const v = await verify(q, a, img); if (v) out = v; }
+    if (out && cfg.check && (img || a.ev.some(e => e.ferramenta === 'pesquisar_web' || e.ferramenta === 'assistir_video'))) { const v = await verify(q, a, img); if (v) out = v; }
     stMsg.remove(); stMsg = null;
     if (!out) { addMsg('a', a.texto || 'Não consegui montar a resposta. Tente de novo.'); return; }
     history.push({ role: 'user', parts: [{ text: q }] }, { role: 'model', parts: [{ text: (out.resposta || '') + ((out.mostrar || []).length ? '\n[ids mostrados: ' + out.mostrar.slice(0, 40).join(', ') + ']' : '') }] });
@@ -611,7 +616,7 @@ function renderProg() {
   $('#prog').innerHTML = Object.keys(tot).map(g => { const p = Math.round(100 * (dn[g] || 0) / tot[g]); return `<div style="margin:6px 0"><div style="display:flex;justify-content:space-between"><span>${esc(g)}</span><span>${dn[g] || 0}/${tot[g]}</span></div><div class="bar"><i style="width:${p}%"></i></div></div>`; }).join('');
 }
 $('#hereClr').onclick = () => { S.here = null; save(); setHere(); };
-$('#bkC').onclick = async () => { const t = JSON.stringify(S); try { await navigator.clipboard.writeText(t); note('Backup copiado. Cole num bloco de notas para guardar.'); } catch (e) { $('#bkT').style.display = 'block'; $('#bkT').value = t; $('#bkT').select(); } };
+$('#bkC').onclick = async () => { const t = JSON.stringify(S); try { await navigator.clipboard.writeText(t); toast('Backup copiado.'); } catch (e) { $('#bkT').style.display = 'block'; $('#bkT').value = t; $('#bkT').select(); } };
 $('#bkI').onclick = () => { const t = $('#bkT'); if (t.style.display !== 'block' || !t.value.trim()) { t.style.display = 'block'; t.value = ''; t.focus(); return; } try { const d = JSON.parse(t.value); Object.assign(S.done, d.done || {}); Object.assign(S.mis, d.mis || {}); Object.assign(S.per, d.per || {}); for (const k of ['saved', 'routes']) for (const x of d[k] || []) if (!S[k].some(y => y.id === x.id)) S[k].push(x); save(); drawAll(); renderSaved(); renderProg(); t.style.display = 'none'; note('Backup importado.'); } catch (e) { note('Esse texto não é um backup válido.'); } };
 
 /* ---------- início ---------- */
