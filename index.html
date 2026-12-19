@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="lib/leaflet.css">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.png">
+
 <meta name="theme-color" content="#140b2b">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
@@ -39,13 +40,16 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 </svg>
 
 <style>
-#load{position:fixed;inset:0;z-index:2000;display:grid;place-items:center;text-align:center;padding:24px;background:linear-gradient(180deg,#140b2b 0%,#3b1360 45%,#c2185b 75%,#ff9e3d 100%)}
+#load{position:fixed;inset:0;z-index:2000;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;text-align:center;padding:24px 24px calc(40px + env(safe-area-inset-bottom));background:linear-gradient(180deg,#bb26b4 0%,#bb26b4 30%,#f75293 70%,#f75293 100%);overflow:hidden}
+#splash{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);width:min(144vw,1100px);max-width:none;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 18%,#000 82%,transparent 100%);mask-image:linear-gradient(180deg,transparent 0,#000 18%,#000 82%,transparent 100%)}
+#load>div{position:relative}
+@media(min-aspect-ratio:4/3){#splash{width:100vw;height:100vh;object-fit:cover;top:50%;-webkit-mask-image:none;mask-image:none}}
 #load h1{font:400 68px/.88 'Bebas Neue',Impact,sans-serif;margin:0 0 8px;letter-spacing:2px;color:#fff;text-shadow:0 0 18px #ff2e88,0 0 40px #8a3ffc}
 #load h1 span{display:block;color:#ffd36b}
 #load p{color:#fff;margin:4px 0;opacity:.9}
 #bar{height:6px;width:min(300px,78vw);background:#ffffff33;border-radius:3px;margin:16px auto 0;overflow:hidden}#bar i{display:block;height:100%;width:0;background:#fff}
 </style>
-<div id="load"><div><h1>LEONIDA<span>EXPLORE</span></h1><p>Mapa, guia e IA de GTA VI</p><p id="lmsg">Carregando Leonida…</p><div id="bar"><i id="lbar"></i></div></div></div>
+<div id="load"><img id="splash" src="splash.webp" alt="LeonidaExplore"><div><p id="lmsg" style="font-weight:600;text-shadow:0 1px 6px #0008">Carregando Leonida…</p><div id="bar"><i id="lbar"></i></div></div></div>
 
 <style>
 #map{position:fixed;inset:0;background:#4fc6d3}
@@ -225,7 +229,7 @@ p{margin:6px 0}.mute{color:var(--mute);font-size:13.5px}
 </div>
 
 <script src="lib/leaflet.js"></script>
-<script src="app.js?v=5"></script>
+<script src="app.js?v=6"></script>
 <style>
 .here{width:22px;height:22px;border-radius:50%;background:var(--teal);border:3px solid #fff;box-shadow:0 0 0 6px #19d3c555}
 .num{width:28px;height:28px;border-radius:50%;background:var(--vc);color:#fff;font:700 13px/28px Inter,sans-serif;text-align:center;border:2px solid #fff}

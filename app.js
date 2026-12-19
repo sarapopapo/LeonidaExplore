@@ -4,6 +4,8 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const APP_VER = 6;
+fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const OGM = 'https://gta6.fbritoferreira.com/';
 const GTADB_URL = 'https://raw.githubusercontent.com/rolux/gtadb.org/main/map/data/6/landmarks.json';
 const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
@@ -622,6 +624,7 @@ function useBase(b) {
   $('#fDist').innerHTML = '<option value="">Leonida inteira</option>' + DISTN.map(d => `<option>${esc(d)}</option>`).join('');
   renderSettings();
 }
+const T0 = Date.now();
 (async () => {
   try {
     if (location.protocol === 'file:') { $('#lmsg').innerHTML = 'Abra o app pelo arquivo <b>ABRIR</b> da pasta, não pelo index.html.'; return; }
@@ -631,7 +634,7 @@ function useBase(b) {
     const b = await loadBase(false); useBase(b);
     $('#cred').innerHTML = META.meta.sources.map(s => `<p><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a> — ${esc(s.credit)}</p>`).join('');
     initMap(); drawAll(); renderKinds(); renderSaved(); renderProg(); setHere(); renderRoute(); renderGuide();
-    $('#load').remove();
+    const lw = Date.now() - T0; setTimeout(() => $('#load').remove(), Math.max(0, 1200 - lw));
     if (!cfg.k) keyHelp(); renderAlert(true);
   } catch (e) { $('#lmsg').textContent = 'Não consegui abrir: ' + (e.message || e); console.error(e); }
 })();
