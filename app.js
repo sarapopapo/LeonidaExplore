@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 8;
+const APP_VER = 9;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const OGM = 'https://gta6.fbritoferreira.com/';
 const GTADB_URL = 'https://raw.githubusercontent.com/rolux/gtadb.org/main/map/data/6/landmarks.json';
@@ -407,7 +407,12 @@ async function gem(body, tries = 0) {
     let j = {}, msg = ''; try { j = await r.json(); msg = (j.error && j.error.message) || ''; } catch (e) { }
     if (/limit: ?0\b/.test(msg) && !modelTried) { modelTried = true; localStorage.removeItem('lp-model'); await pickModel(true); return gem(body, tries); }
     const daily = ((j.error && j.error.details) || []).some(d => (d.violations || []).some(v => /PerDay/i.test(v.quotaId || '')));
-    if ((daily && tries >= 1) || tries >= 5) throw Object.assign(new Error('O limite grátis do Gemini por hoje acabou para este modelo. Amanhã volta, ou troque o modelo em Ajustes. (Google: ' + msg.slice(0, 160) + ')'), { code: 'quota' });
+    if (daily && tries >= 1) {
+      const used = JSON.parse(sessionStorage.getItem('lp-out') || '[]'); used.push(cfg.model); sessionStorage.setItem('lp-out', JSON.stringify(used));
+      try { const old = cfg.model; localStorage.removeItem('lp-model'); await pickModel(true, used); status('O limite de hoje do ' + old + ' acabou; troquei para ' + cfg.model + '.'); return gem(body, 0); }
+      catch (e) { throw Object.assign(new Error('O limite grátis de hoje acabou em todos os modelos do Gemini. Ele volta às 5h da manhã (horário de Brasília). (Google: ' + msg.slice(0, 160) + ')'), { code: 'quota' }); }
+    }
+    if (tries >= 5) throw Object.assign(new Error('O Gemini continua recusando por limite. Tente de novo em alguns minutos. (Google: ' + msg.slice(0, 160) + ')'), { code: 'quota' });
     let wait = 20; const d = ((j.error && j.error.details) || []).find(x => x.retryDelay); if (d) wait = parseFloat(d.retryDelay) + 1;
     for (let t = Math.round(wait); t > 0; t--) { status('O plano grátis do Gemini limita pedidos por minuto. Continuo sozinho em ' + t + ' s…'); await sleep(1000); }
     status('Continuando…'); return gem(body, tries + 1);
@@ -417,13 +422,13 @@ async function gem(body, tries = 0) {
   return j;
 }
 const textOf = j => ((j.candidates || [])[0]?.content?.parts || []).filter(p => p.text && !p.thought).map(p => p.text).join('');
-async function pickModel(silent) {
+async function pickModel(silent, skip = []) {
   const k = cfg.k; if (!k) throw new Error('Cole a chave primeiro.');
   const r = await gfetch('models?pageSize=200'); const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error('O Google recusou a chave: ' + ((j.error && j.error.message) || r.status));
   const ms = (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent') && /gemini/.test(m.name) && !/image|tts|audio|embedding|live|robotics|computer/.test(m.name)).map(m => m.name.replace('models/', ''));
   const score = m => (/flash/.test(m) ? 0 : 10) + (/lite/.test(m) ? 3 : 0) + (/preview|exp/.test(m) ? 2 : 0) + (/latest/.test(m) ? 1 : 0);
-  const cand = ms.sort((a, b) => score(a) - score(b) || b.localeCompare(a));
+  const cand = ms.filter(m => !skip.includes(m)).sort((a, b) => score(a) - score(b) || b.localeCompare(a));
   const tried = [];
   for (const m of cand.slice(0, 8)) {
     if (!silent) status('Testando o modelo ' + m + '…');
