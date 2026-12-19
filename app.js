@@ -127,7 +127,8 @@ function initMap() {
   new TL('', { tileSize: 256, minZoom: -2, maxZoom: 7, minNativeZoom: -2, maxNativeZoom: 4, noWrap: true, bounds: [[-1024, 0], [0, 1024]] }).addTo(map);
   renderer = L.canvas({ padding: .3, tolerance: 8 });
   layer = L.layerGroup().addTo(map); hl = L.layerGroup().addTo(map); routeL = L.layerGroup().addTo(map);
-  L.control.zoom({ position: 'bottomleft' }).addTo(map);
+  if (innerWidth >= 900) L.control.zoom({ position: 'bottomleft' }).addTo(map);
+  map.on('click', () => { if (innerWidth < 900 && dState !== 'min') setDock('min'); });
   const mob = innerWidth < 900;
   map.fitBounds([[-735, 240], [-340, 625]], { paddingTopLeft: [8, 70], paddingBottomRight: [mob ? 8 : 450, mob ? innerHeight * .47 : 8] });
   map.on('zoomend', () => { const r = rad(); layer.eachLayer(m => m.setRadius(r)); });
@@ -150,7 +151,7 @@ function marker(r, big) {
 function drawAll() {
   if (!map) return; layer.clearLayers(); let n = 0;
   for (const r of DB) if (pass(r)) { layer.addLayer(marker(r, false)); n++; }
-  $('#bFil').textContent = F.ids ? `Filtro: ${F.ids.size}` : `Filtros · ${n}`;
+  $('#filN').textContent = F.ids ? F.ids.size : n;
   $('#bFil').classList.toggle('on', !!(F.ids || F.dist || F.notdone || F.photo || F.ult));
 }
 function highlight(ids, fit = true) {
@@ -160,10 +161,39 @@ function highlight(ids, fit = true) {
 }
 
 /* ---------- painel ---------- */
-function tab(v) { $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === v)); $$('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v)); if ($('#dock').classList.contains('min')) $('#dock').className = 'half'; }
-$('#tabs').onclick = e => { const b = e.target.closest('button'); if (b) tab(b.dataset.v); };
-$('#grab').onclick = () => { const d = $('#dock'); d.className = d.classList.contains('min') ? 'half' : d.classList.contains('half') ? 'full' : 'min'; };
+/* painel de baixo: abas, subabas e arrastar */
+const PARENT = { item: 'res', fil: null, aju: 'mais' }; let lastMain = 'chat', curView = 'chat';
+const dock = $('#dock');
+const H = { min: () => 84, half: () => Math.round(innerHeight * .46), full: () => Math.round(innerHeight - 70) };
+let dState = 'half';
+function setDock(st) { dState = st; dock.classList.toggle('min', st === 'min'); dock.style.setProperty('--h', H[st]() + 'px'); }
+function tab(v) {
+  if (!(v in PARENT)) lastMain = v; curView = v;
+  const nv = v in PARENT ? PARENT[v] : v;
+  $$('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === nv));
+  $$('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
+  dock.classList.toggle('chat', v === 'chat');
+  if (dState === 'min') setDock('half');
+  $('#pane').scrollTop = 0;
+}
+$('#nav').addEventListener('click', e => { if (dragMoved) return; const b = e.target.closest('button'); if (b) tab(b.dataset.v); });
+document.addEventListener('click', e => { const b = e.target.closest('[data-back]'); if (b) tab(lastMain); const sb = e.target.closest('[data-sub]'); if (sb) tab(sb.dataset.sub); });
 $('#bFil').onclick = () => tab('fil');
+let dragY = null, dragH = 0, dragMoved = false;
+for (const el of [$('#grab'), $('#nav')]) {
+  el.addEventListener('pointerdown', e => { if (innerWidth >= 900) return; dragY = e.clientY; dragH = dock.getBoundingClientRect().height; dragMoved = false; });
+}
+addEventListener('pointermove', e => { if (dragY === null) return; const dy = e.clientY - dragY; if (Math.abs(dy) > 8) { dragMoved = true; dock.classList.add('drag'); dock.style.setProperty('--h', Math.max(84, Math.min(H.full(), dragH - dy)) + 'px'); } });
+addEventListener('pointerup', e => {
+  if (dragY === null) return; const dy = e.clientY - dragY; dragY = null; dock.classList.remove('drag');
+  if (!dragMoved) { if (e.target.closest('#grab')) setDock(dState === 'min' ? 'half' : dState === 'half' ? 'full' : 'min'); return; }
+  const h = dragH - dy; const opts = ['min', 'half', 'full']; let best = 'half', bd = 1e9;
+  for (const o of opts) { const d = Math.abs(H[o]() - h); if (d < bd) { bd = d; best = o; } }
+  if (dy > 60 && best === dState) best = dState === 'full' ? 'half' : 'min'; if (dy < -60 && best === dState) best = dState === 'min' ? 'half' : 'full';
+  setDock(best); setTimeout(() => { dragMoved = false; }, 50);
+});
+addEventListener('resize', () => setDock(dState));
+setDock('half'); dock.classList.add('chat');
 function addMsg(cls, text) { const d = document.createElement('div'); d.className = 'm ' + cls; d.textContent = text; $('#thread').appendChild(d); d.scrollIntoView({ block: 'end' }); return d; }
 const note = t => addMsg('s', t);
 const kname = k => (KINDS[k] || {}).pt || k;
@@ -472,7 +502,7 @@ function show(out, q, cachedAt) {
 }
 function keyHelp() {
   const d = addMsg('s', ''); d.innerHTML = `<b>Falta a chave do Gemini.</b><br>1. Abra <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> e entre com sua conta Google.<br>2. Clique em "Create API key" e copie a chave.<br>3. Aqui no app, vá em <b>Ajustes</b>, cole a chave e clique em <b>Salvar e testar</b>.`;
-  const b = document.createElement('button'); b.className = 'btn s p'; b.textContent = 'Abrir Ajustes'; b.onclick = () => tab('aju'); d.appendChild(b);
+  const b = document.createElement('button'); b.className = 'btn s p'; b.style.marginTop = '8px'; b.textContent = 'Abrir Ajustes'; b.onclick = () => tab('aju'); d.appendChild(b);
 }
 let pendingImg = null;
 $('#ask').onsubmit = e => { e.preventDefault(); const q = $('#msg').value; $('#msg').value = ''; const im = pendingImg; pendingImg = null; $('#picPrev').hidden = true; ask(q, false, im); };
@@ -500,9 +530,9 @@ $('#sug').onclick = e => { const b = e.target.closest('[data-sug]'); if (b) ask(
     if (rec) { rec.stop(); return; }
     rec = new SR(); rec.lang = 'pt-BR'; rec.interimResults = true; const base = $('#msg').value ? $('#msg').value + ' ' : '';
     rec.onresult = e => { $('#msg').value = base + [...e.results].map(r => r[0].transcript).join(''); };
-    rec.onend = () => { rec = null; m.classList.remove('on'); m.textContent = 'Falar'; };
+    rec.onend = () => { rec = null; m.classList.remove('on'); };
     rec.onerror = () => { };
-    m.classList.add('on'); m.textContent = 'Parar'; rec.start();
+    m.classList.add('on'); rec.start();
   };
 })();
 
@@ -531,9 +561,9 @@ function renderGuide() {
     return `<details class="grp" ${nx && nx.c.n === c.n ? 'open' : ''}><summary>Capítulo ${c.n} — ${esc(c.nome)} (${feitas}/${c.missoes.length})</summary>
     <p class="psv"><b>Ponto sem volta:</b> ${esc(c.psv)}</p>
     <h3>Perdíveis antes do ponto sem volta</h3>
-    ${pers.map(([p, i]) => `<div class="row"><div class="t"><b>${esc(p.nome)}</b><small>${esc(p.como)}</small>${p.div ? `<small class="divg">Divergência: ${esc(p.div)}</small>` : ''}<small>${p.fontes.map(f => SA[f]).filter(Boolean).map(s => `<a href="${esc(s.u)}" target="_blank" rel="noopener">${esc(s.t)}</a>`).join(' · ')}</small><button class="btn s" data-askp="${i}">Como faço? Marcar no mapa</button></div><button class="chk${S.per[i] ? ' on' : ''}" data-per="${i}" aria-label="Feito">${S.per[i] ? '✓' : ''}</button></div>`).join('')}
+    ${pers.map(([p, i]) => `<div class="row"><div class="t"><b>${esc(p.nome)}</b><small>${esc(p.como)}</small>${p.div ? `<small class="divg">Divergência: ${esc(p.div)}</small>` : ''}<small>${p.fontes.map(f => SA[f]).filter(Boolean).map(s => `<a href="${esc(s.u)}" target="_blank" rel="noopener">${esc(s.t)}</a>`).join(' · ')}</small><button class="lnk" data-askp="${i}">Como faço? Ver no mapa →</button></div><button class="chk${S.per[i] ? ' on' : ''}" data-per="${i}" aria-label="Feito">${S.per[i] ? '✓' : ''}</button></div>`).join('')}
     <h3>Missões</h3>
-    ${c.missoes.map((m, j) => `<div class="row"><span class="numL">${j + 1}</span><div class="t"><b>${esc(m.nome)}</b>${m.nota ? `<small>${esc(m.nota)}</small>` : ''}</div><button class="btn s" data-askm="${c.n}:${j}">Detonado</button><button class="chk${S.mis[c.n + ':' + j] ? ' on' : ''}" data-mis="${c.n}:${j}" aria-label="Feita">${S.mis[c.n + ':' + j] ? '✓' : ''}</button></div>`).join('')}
+    ${c.missoes.map((m, j) => `<div class="row"><span class="numL">${j + 1}</span><div class="t"><b>${esc(m.nome)}</b>${m.nota ? `<small>${esc(m.nota)}</small>` : ''}<button class="lnk" data-askm="${c.n}:${j}">Detonado →</button></div><button class="chk${S.mis[c.n + ':' + j] ? ' on' : ''}" data-mis="${c.n}:${j}" aria-label="Feita">${S.mis[c.n + ':' + j] ? '✓' : ''}</button></div>`).join('')}
     </details>`;
   }).join('');
   renderAlert(false);
@@ -548,7 +578,7 @@ $('#guiL').addEventListener('click', e => {
 
 /* ---------- ajustes ---------- */
 function renderSettings() {
-  $('#kInfo').textContent = cfg.k ? 'Chave salva neste computador (termina em …' + cfg.k.slice(-4) + ').' : 'Nenhuma chave salva ainda.';
+  $('#kInfo').textContent = cfg.k ? 'Chave salva neste aparelho (termina em …' + cfg.k.slice(-4) + ').' : 'Nenhuma chave salva ainda.';
   $('#mInfo').textContent = cfg.model ? 'Modelo em uso: ' + cfg.model : 'O modelo é escolhido sozinho ao testar a chave.';
   $('#chk').checked = cfg.check;
   $('#bInfo').textContent = BASEINFO.text || '';
@@ -570,7 +600,7 @@ $('#kDiag').onclick = async () => {
   }
   $('#kMsg').textContent = out.join(' | ');
 };
-$('#kDel').onclick = () => { localStorage.removeItem('lp-key'); localStorage.removeItem('lp-model'); renderSettings(); $('#kMsg').textContent = 'Chave apagada deste computador.'; };
+$('#kDel').onclick = () => { localStorage.removeItem('lp-key'); localStorage.removeItem('lp-model'); renderSettings(); $('#kMsg').textContent = 'Chave apagada deste aparelho.'; };
 $('#chk').onchange = e => localStorage.setItem('lp-check', e.target.checked ? '1' : '0');
 $('#bUpd').onclick = async () => { $('#bInfo').textContent = 'Atualizando…'; const b = await loadBase(true); useBase(b); drawAll(); renderKinds(); renderProg(); };
 $('#bClrQA').onclick = async () => { try { indexedDB.deleteDatabase('leonida-pocket'); } catch (e) { } note('Respostas guardadas apagadas. A base será baixada de novo na próxima abertura.'); };

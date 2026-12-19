@@ -2,184 +2,233 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>LeonidaExplore</title>
 <link rel="stylesheet" href="lib/leaflet.css">
 <link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.png">
 <meta name="theme-color" content="#140b2b">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter+Tight:wght@600;800&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:dark;--bg:#140b2b;--panel:#1f1240;--line:#3a2566;--ink:#fbefff;--mute:#b9a6dc;--pink:#ff2e88;--sun:#ff9e3d;--teal:#19d3c5;--ok:#3ee0a0;--purple:#8a3ffc;--vc:linear-gradient(90deg,#ff2e88,#ff9e3d)}
-*{box-sizing:border-box;min-width:0}
+:root{color-scheme:dark;--bg:#140b2b;--panel:#1d1140;--card:#26174f;--line:#3a2566;--ink:#fbefff;--mute:#b9a6dc;--pink:#ff2e88;--sun:#ff9e3d;--teal:#19d3c5;--ok:#3ee0a0;--vc:linear-gradient(90deg,#ff2e88,#ff9e3d);--sat:env(safe-area-inset-bottom)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;margin:0}
-body{background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow:hidden}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif;overflow:hidden}
 button,input,select,textarea{font:inherit;color:inherit}
-button{cursor:pointer}
+button{cursor:pointer;border:0;background:none}
 :focus-visible{outline:2px solid var(--sun);outline-offset:2px}
+svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M9 7h6"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+  <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.5"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4-2v-4z"/></symbol>
+  <symbol id="i-cam" viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 1 2-2h2l2-2h6l2 2h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-6 16-3-7z"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
+</svg>
+
 <style>
-#map{position:fixed;inset:0;background:#7fd3dd}
-.leaflet-container{font:inherit}
-#top{position:fixed;z-index:500;top:8px;left:8px;right:8px;display:flex;gap:8px;align-items:center}
-#brand{font:400 24px/1 'Bebas Neue',sans-serif;letter-spacing:1px;background:var(--vc);color:#fff;padding:11px 12px;border-radius:12px;white-space:nowrap}#brand span{color:#140b2b}
-#q{flex:1;height:46px;border-radius:12px;border:1px solid var(--line);background:var(--panel);padding:0 14px;font-size:16px}
-.ib{height:46px;min-width:46px;border-radius:12px;border:1px solid var(--line);background:var(--panel);padding:0 12px;font-weight:600}
-.ib.on{background:var(--sun);color:#1a1300;border-color:var(--sun)}
-#load{position:fixed;inset:0;z-index:2000;display:grid;place-items:center;text-align:center;padding:24px;background:linear-gradient(180deg,#140b2b 0%,#3b1360 45%,#c2185b 72%,#ff9e3d 100%)}
-#load h1{font:400 64px/.9 'Bebas Neue',sans-serif;margin:0 0 6px;letter-spacing:2px;color:#fff;text-shadow:0 0 18px #ff2e88,0 0 40px #8a3ffc}#load h1 span{display:block;color:#ffd36b}.tag{color:#fff!important;opacity:.85;margin:0 0 10px!important}
-#load p{color:var(--mute);margin:4px 0}
-#bar{height:6px;width:min(320px,80vw);background:var(--line);border-radius:3px;margin:16px auto 0;overflow:hidden}#bar i{display:block;height:100%;width:0;background:var(--vc)}
-@media(max-width:520px){#brand{display:none}}
+#load{position:fixed;inset:0;z-index:2000;display:grid;place-items:center;text-align:center;padding:24px;background:linear-gradient(180deg,#140b2b 0%,#3b1360 45%,#c2185b 75%,#ff9e3d 100%)}
+#load h1{font:400 68px/.88 'Bebas Neue',Impact,sans-serif;margin:0 0 8px;letter-spacing:2px;color:#fff;text-shadow:0 0 18px #ff2e88,0 0 40px #8a3ffc}
+#load h1 span{display:block;color:#ffd36b}
+#load p{color:#fff;margin:4px 0;opacity:.9}
+#bar{height:6px;width:min(300px,78vw);background:#ffffff33;border-radius:3px;margin:16px auto 0;overflow:hidden}#bar i{display:block;height:100%;width:0;background:#fff}
 </style>
-<div id="load"><div><h1 class="logo">LEONIDA<span>EXPLORE</span></h1><p class="tag">Mapa, guia e IA de GTA VI</p><p id="lmsg">Carregando a base de Leonida…</p><div id="bar"><i id="lbar"></i></div></div></div>
+<div id="load"><div><h1>LEONIDA<span>EXPLORE</span></h1><p>Mapa, guia e IA de GTA VI</p><p id="lmsg">Carregando Leonida…</p><div id="bar"><i id="lbar"></i></div></div></div>
+
+<style>
+#map{position:fixed;inset:0;background:#4fc6d3}
+.leaflet-container{font:inherit}
+#top{position:fixed;z-index:500;top:calc(8px + env(safe-area-inset-top));left:8px;right:8px;display:flex;gap:8px}
+.sb{flex:1;display:flex;align-items:center;gap:8px;height:46px;border-radius:14px;background:#1d1140ee;border:1px solid var(--line);padding:0 12px;backdrop-filter:blur(6px)}
+.sb svg{color:var(--mute);width:20px;height:20px}
+#q{flex:1;height:44px;border:0;background:none;font-size:16px;outline:0}
+#bFil{position:relative;width:46px;height:46px;border-radius:14px;background:#1d1140ee;border:1px solid var(--line);display:grid;place-items:center}
+#bFil.on{background:var(--vc);border:0}
+#filN{position:absolute;top:-6px;right:-6px;background:var(--sun);color:#1a0b00;font-size:11px;font-weight:700;border-radius:10px;padding:1px 6px;display:none}
+#bFil.on #filN{display:block}
+.leaflet-control-attribution{font-size:9px;background:#140b2bb0!important;color:#cdbbe9}.leaflet-control-attribution a{color:#cdbbe9}
+.leaflet-top{top:calc(60px + env(safe-area-inset-top))}
+@media(min-width:900px){#top{right:452px}}
+</style>
 <div id="map"></div>
 <div id="top">
-  <div id="brand">LEONIDA<span>EXPLORE</span></div>
-  <input id="q" type="search" placeholder="Buscar: cofre, Ocean Beach, faca, flamingo…" autocomplete="off" aria-label="Busca manual">
-  <button class="ib" id="bFil" aria-label="Filtros">Filtros</button>
+  <label class="sb"><svg><use href="#i-search"/></svg><input id="q" type="search" placeholder="Buscar no mapa" autocomplete="off" aria-label="Buscar no mapa"></label>
+  <button id="bFil" aria-label="Filtros"><svg><use href="#i-filter"/></svg><span id="filN"></span></button>
 </div>
 
 <style>
-#dock{position:fixed;z-index:600;left:0;right:0;bottom:0;background:var(--panel);border-top:3px solid transparent;border-image:var(--vc) 1;border-top:1px solid var(--line);border-radius:18px 18px 0 0;display:flex;flex-direction:column;max-height:88vh;box-shadow:0 -8px 30px #0008}
-#dock.min #pane{display:none}
-#dock.half #pane{height:44vh}
-#dock.full #pane{height:74vh}
-@media(min-width:900px){#dock{left:auto;right:12px;bottom:12px;top:66px;width:420px;border-radius:18px;max-height:none;border:1px solid var(--line)}#dock #pane{flex:1;height:auto!important}#dock.min #pane{display:block}#grab{display:none!important}#top{right:444px}}
-#grab{display:flex;justify-content:center;padding:6px 0 0;background:none;border:0;width:100%}
-#grab i{width:44px;height:5px;border-radius:3px;background:var(--line)}
-#tabs{display:flex;gap:4px;padding:6px 8px 0;overflow-x:auto}
-#tabs button{flex:1;min-height:40px;border:0;border-radius:10px;background:none;color:var(--mute);font-weight:600;font-size:14px;white-space:nowrap;padding:0 10px}
-#tabs button.on{background:var(--vc);color:#fff}
-#pane{overflow-y:auto;padding:10px 14px}
-#ask{display:flex;gap:6px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
-#msg{flex:1;min-height:46px;max-height:120px;resize:none;border-radius:12px;border:1px solid var(--line);background:var(--bg);padding:11px 12px;font-size:16px}
-#send{background:var(--vc);border:0;color:#fff}
-.view{display:none}.view.on{display:block}
-h2{font:400 30px/1 'Bebas Neue',sans-serif;letter-spacing:1px;margin:4px 0 10px;background:var(--vc);-webkit-background-clip:text;background-clip:text;color:transparent}
-h3{font:600 15px/1.2 'Inter Tight',sans-serif;margin:14px 0 6px;color:var(--sun)}
-.mute{color:var(--mute);font-size:14px}
-.row{display:flex;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
-.row .t{flex:1}.row b{display:block;font-weight:600}.row small{color:var(--mute);font-size:13px}
-.dot{width:12px;height:12px;border-radius:50%;flex:none;border:2px solid #0006}
-.thumb{width:64px;height:40px;border-radius:6px;object-fit:cover;flex:none;background:var(--line)}
-.btn{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 14px;font-weight:600}
-.btn.p{background:var(--vc);border:0;color:#fff}
-.btn.s{min-height:36px;font-size:14px;padding:0 10px}
-.btns{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
-.chk{width:26px;height:26px;border-radius:7px;border:2px solid var(--mute);background:none;flex:none;display:grid;place-items:center;font-weight:800}
-.chk.on{background:var(--ok);border-color:var(--ok);color:#06210f}
+#dock{position:fixed;z-index:600;left:0;right:0;bottom:0;display:flex;flex-direction:column;background:var(--panel);border-radius:22px 22px 0 0;box-shadow:0 -10px 30px #0009;height:var(--h,46vh);transition:height .25s ease;touch-action:none}
+#dock.drag{transition:none}
+#dock::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;border-radius:22px 22px 0 0;background:var(--vc)}
+#grab{display:flex;justify-content:center;align-items:center;height:22px;flex:none;width:100%}
+#grab i{width:46px;height:5px;border-radius:3px;background:#ffffff55}
+#nav{display:grid;grid-template-columns:repeat(5,1fr);gap:2px;padding:0 6px 6px;flex:none}
+#nav button{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 0;border-radius:12px;color:var(--mute);font-size:11.5px;font-weight:600}
+#nav button svg{width:21px;height:21px}
+#nav button.on{color:#fff;background:#ffffff12}
+#nav button.on svg{color:var(--pink)}
+#pane{flex:1;overflow-y:auto;padding:4px 14px 14px;touch-action:pan-y;overscroll-behavior:contain}
+#dock.min #pane,#dock.min #ask,#dock.min #picPrev{display:none}
+#ask{display:none;gap:6px;align-items:flex-end;padding:8px 10px calc(8px + var(--sat));border-top:1px solid var(--line);flex:none}
+#dock.chat #ask{display:flex}
+#msg{flex:1;min-height:44px;max-height:110px;resize:none;border-radius:22px;border:1px solid var(--line);background:var(--bg);padding:11px 14px;font-size:16px}
+.ic{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--card);color:var(--ink);flex:none}
+.ic.on{background:var(--pink)}
+#send{background:var(--vc);color:#fff}
+@media(min-width:900px){#dock{left:auto;right:12px;bottom:12px;top:12px;width:428px;height:auto!important;border-radius:22px;border:1px solid var(--line)}#grab{display:none}#dock.min #pane{display:block}#dock.min.chat #ask{display:flex}}
 </style>
-<div id="dock" class="half">
-  <button id="grab" aria-label="Expandir painel"><i></i></button>
-  <div id="tabs" role="tablist">
-    <button data-v="chat" class="on">IA</button><button data-v="gui">Guia</button><button data-v="res">Lista</button><button data-v="rot">Rota</button><button data-v="fil">Filtros</button><button data-v="item">Ficha</button><button data-v="mais">Mais</button><button data-v="aju">Ajustes</button>
-  </div>
+<div id="dock">
+  <div id="grab" aria-label="Arraste para subir ou descer o painel"><i></i></div>
+  <nav id="nav">
+    <button data-v="chat" class="on"><svg><use href="#i-chat"/></svg>IA</button>
+    <button data-v="gui"><svg><use href="#i-book"/></svg>Guia</button>
+    <button data-v="res"><svg><use href="#i-list"/></svg>Lista</button>
+    <button data-v="rot"><svg><use href="#i-route"/></svg>Rota</button>
+    <button data-v="mais"><svg><use href="#i-more"/></svg>Mais</button>
+  </nav>
   <div id="pane">
 
 <style>
-.m{margin:8px 0;padding:10px 12px;border-radius:14px;max-width:92%;white-space:pre-wrap;overflow-wrap:anywhere}
-.m.u{background:var(--line);margin-left:auto}
-.m.a{background:var(--bg);border:1px solid var(--line)}
-.m.s{color:var(--mute);font-size:14px;border:1px dashed var(--line)}
+h2{font:400 28px/1 'Bebas Neue',Impact,sans-serif;letter-spacing:1px;margin:6px 0 10px;background:var(--vc);-webkit-background-clip:text;background-clip:text;color:transparent}
+h3{font-size:13px;font-weight:700;margin:16px 0 6px;color:var(--sun);text-transform:none}
+p{margin:6px 0}.mute{color:var(--mute);font-size:13.5px}
+.view{display:none}.view.on{display:block}
+.hd{display:flex;align-items:center;gap:6px;margin:2px 0 6px}.hd h2{margin:0;flex:1}
+.back{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--card)}
+.seg{display:flex;background:var(--bg);border-radius:12px;padding:3px;margin:4px 0 10px}
+.seg button{flex:1;padding:8px 4px;border-radius:9px;font-size:13px;font-weight:600;color:var(--mute);white-space:nowrap}
+.seg button.on{background:var(--card);color:#fff}
+.row{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.row .t{flex:1}.row b{display:block;font-weight:600;font-size:14.5px}.row small{display:block;color:var(--mute);font-size:12.5px;margin-top:1px}
+.dot{width:12px;height:12px;border-radius:50%;flex:none;border:2px solid #0006}
+.thumb{width:58px;height:38px;border-radius:7px;object-fit:cover;flex:none;background:var(--line)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:40px;border-radius:12px;background:var(--card);padding:0 14px;font-weight:600;font-size:14px;white-space:nowrap}
+.btn.p{background:var(--vc);color:#fff}.btn.s{min-height:34px;font-size:13px;padding:0 11px;border-radius:10px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.lnk{color:var(--teal);font-size:12.5px;font-weight:600;padding:4px 0;display:inline-block}
+.chk{width:28px;height:28px;border-radius:8px;border:2px solid var(--mute);flex:none;display:grid;place-items:center;font-weight:800;font-size:14px}
+.chk.on{background:var(--ok);border-color:var(--ok);color:#06210f}
+.in{width:100%;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--bg);padding:0 12px;font-size:16px}
+.sw{display:flex;gap:10px;align-items:center;padding:7px 0;font-size:14px}.sw input{width:20px;height:20px;accent-color:var(--pink)}
+.grp{border-bottom:1px solid var(--line)}.grp summary{font-weight:700;padding:11px 0;cursor:pointer;list-style:none;display:flex;justify-content:space-between}.grp summary::after{content:"+";color:var(--pink);font-size:18px;line-height:1}.grp[open] summary::after{content:"−"}
+.m{margin:8px 0;padding:10px 13px;border-radius:16px;max-width:90%;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14.5px}
+.m.u{background:var(--vc);color:#fff;margin-left:auto;border-bottom-right-radius:4px}
+.m.a{background:var(--card);border-bottom-left-radius:4px}
+.m.s{color:var(--mute);font-size:13px;background:none;border:1px dashed var(--line)}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-.chip{border:1px solid var(--line);background:var(--panel);border-radius:99px;padding:6px 10px;font-size:13px}
-.src{font-size:13px;margin-top:8px}.src a{color:var(--teal);display:block;overflow-wrap:anywhere}
-.sug{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line);background:var(--bg);border-radius:99px;padding:6px 11px;font-size:12.5px;text-align:left}
+.sug{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:6px}
+.src{font-size:12.5px;margin-top:8px}.src a{color:var(--teal);display:block;overflow-wrap:anywhere}
+.upimg{display:block;max-width:170px;border-radius:10px;margin-bottom:6px}
+#picPrev{display:flex;gap:10px;align-items:center;padding:8px 12px 0;flex:none}#picPrev[hidden]{display:none!important}#picPrev img{width:48px;height:48px;object-fit:cover;border-radius:10px}#picPrev span{flex:1}
+.alert{background:#3a0f2a;border:1px solid var(--pink);border-radius:14px;padding:10px 12px;margin:8px 0;font-size:14px}.alert ul{margin:6px 0;padding-left:20px}
+.psv{background:var(--bg);border-left:4px solid var(--pink);padding:8px 10px;border-radius:8px;font-size:13.5px}
+.divg{color:var(--sun)!important}
+.numL{width:24px;height:24px;border-radius:50%;background:var(--vc);color:#fff;font-weight:700;font-size:12px;display:grid;place-items:center;flex:none}
+.kd{display:flex;align-items:center;gap:10px;padding:7px 0;font-size:14px}.kd input{width:20px;height:20px;accent-color:var(--pink)}.kd .t{flex:1}
+#itemB img{width:100%;border-radius:14px;aspect-ratio:16/9;object-fit:cover;background:var(--line)}
+.kv{display:grid;grid-template-columns:7em 1fr;gap:4px 10px;font-size:13.5px;margin:10px 0}.kv dt{color:var(--mute)}.kv dd{margin:0;overflow-wrap:anywhere}
+.code{font:400 34px/1 'Bebas Neue',Impact,sans-serif;letter-spacing:3px;color:var(--sun)}
+.tag{display:inline-block;font-size:11.5px;background:var(--bg);border-radius:6px;padding:2px 7px;margin:2px}
+.bar{height:6px;background:var(--line);border-radius:3px}.bar i{display:block;height:100%;background:var(--vc);border-radius:3px}
+.vid{display:inline-block;margin-top:3px;color:var(--teal);font-size:12.5px;font-weight:600}
 </style>
+
 <section class="view on" id="v-chat">
   <div id="thread">
-    <div class="m a">Bem-vindo ao LeonidaExplore! Fala comigo do jeito que quiser, ou manda uma foto da tela. Eu procuro na base de Leonida, marco no mapa e, se precisar, pesquiso no Google e assisto vídeos do YouTube para montar um roteiro em ordem.</div>
+    <div class="m a">Bem-vindo ao LeonidaExplore! Pergunte do seu jeito, ou mande uma foto da tela pelo botão da câmera. Eu procuro no mapa, no guia, no Google e em vídeos do YouTube.</div>
     <div class="sug" id="sug"></div>
   </div>
 </section>
 
-<section class="view" id="v-gui"><h2>Guia da história</h2><div id="guiAlert" class="alert" hidden></div><p class="mute" id="guiProg"></p><p class="mute">Marque as missões que já fez: o app passa a saber onde você está e avisa antes de cada ponto sem volta. O jogo não tem replay de missão, então faça saves manuais.</p><div id="guiL"></div></section>
-<section class="view" id="v-res"><h2 id="resT">Resultados</h2><div class="btns" id="resB"></div><div id="resL"></div></section>
-<section class="view" id="v-rot"><h2>Roteiro</h2><div id="rotL"><p class="mute">Peça um roteiro para a IA, por exemplo: “monta um roteiro pra pegar os cofres de Port Gellhorn”.</p></div></section>
+<section class="view" id="v-gui">
+  <h2>Guia da história</h2>
+  <div id="guiAlert" class="alert" hidden></div>
+  <p class="mute" id="guiProg"></p>
+  <div id="guiL"></div>
+  <p class="mute">Marque as missões feitas: o app sabe onde você está e avisa antes de cada ponto sem volta. O jogo não tem replay de missão; faça saves manuais.</p>
+</section>
 
-<style>
-.grp{margin-bottom:6px}.grp summary{font:600 15px 'Inter Tight',sans-serif;color:var(--sun);padding:8px 0;cursor:pointer}
-.kd{display:flex;align-items:center;gap:10px;padding:7px 0;font-size:15px}
-.kd input{width:22px;height:22px;accent-color:var(--pink)}
-.kd span.t{flex:1}
-select.in,input.in{width:100%;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 10px;font-size:16px}
-.sw{display:flex;gap:10px;align-items:center;padding:6px 0}.sw input{width:22px;height:22px;accent-color:var(--pink)}
-</style>
+<section class="view" id="v-res">
+  <h2 id="resT">Lista</h2>
+  <div class="btns" id="resB"></div>
+  <div id="resL"><p class="mute">Busque algo, use os filtros ou pergunte à IA: os resultados aparecem aqui.</p></div>
+</section>
+
+<section class="view" id="v-rot"><h2>Rota</h2><div id="rotL"></div></section>
+
 <section class="view" id="v-fil">
-  <h2>Filtros</h2>
-  <div class="btns"><button class="btn s" id="fAll">Todos</button><button class="btn s" id="fNone">Nenhum</button><button class="btn s p" id="fSave">Salvar este filtro</button></div>
-  <h3>Meus filtros</h3><div id="savedL" class="mute">Nenhum ainda.</div>
-  <h3>Onde</h3>
-  <select class="in" id="fDist"><option value="">Leonida inteira</option></select>
-  <h3>Opções</h3>
+  <div class="hd"><button class="back" data-back aria-label="Voltar"><svg><use href="#i-back"/></svg></button><h2>Filtros</h2></div>
+  <div class="btns"><button class="btn s" id="fAll">Mostrar tudo</button><button class="btn s" id="fNone">Limpar</button><button class="btn s p" id="fSave">Salvar filtro</button></div>
+  <select class="in" id="fDist" aria-label="Distrito"><option value="">Leonida inteira</option></select>
   <label class="sw"><input type="checkbox" id="fNot"> Esconder o que já fiz</label>
   <label class="sw"><input type="checkbox" id="fPho"> Só com foto</label>
   <label class="sw"><input type="checkbox" id="fUlt"> Só Ultimate Edition</label>
+  <h3>Meus filtros</h3><div id="savedL" class="mute">Nenhum ainda.</div>
   <h3>Categorias</h3><div id="kinds"></div>
 </section>
 
-<style>
-#itemB img{width:100%;border-radius:12px;aspect-ratio:16/9;object-fit:cover;background:var(--line)}
-.kv{display:grid;grid-template-columns:7.5em 1fr;gap:4px 10px;font-size:15px;margin:10px 0}.kv dt{color:var(--mute)}.kv dd{margin:0;overflow-wrap:anywhere}
-.code{font:800 28px/1 'Inter Tight',sans-serif;color:var(--sun);letter-spacing:2px}
-.tag{display:inline-block;font-size:12px;border:1px solid var(--line);border-radius:6px;padding:2px 6px;margin:2px}
-</style>
-<section class="view" id="v-item"><div id="itemB"><p class="mute">Toque num ponto do mapa para ver a ficha.</p></div></section>
+<section class="view" id="v-item">
+  <div class="hd"><button class="back" data-back aria-label="Voltar"><svg><use href="#i-back"/></svg></button><h2>Ficha</h2></div>
+  <div id="itemB"><p class="mute">Toque num ponto do mapa para ver a ficha.</p></div>
+</section>
 
 <section class="view" id="v-mais">
-  <h2>Mais</h2>
-  <h3>Progresso</h3><div id="prog" class="mute"></div>
-  <h3>Minha posição</h3>
-  <p class="mute">Toque e segure no mapa (ou clique com o botão direito) para marcar onde você está. A IA usa isso para “perto de mim”.</p>
-  <div class="btns"><button class="btn s" id="hereClr">Apagar posição</button></div>
+  <div class="seg" role="tablist"><button data-sub="mais" class="on">Progresso</button><button data-sub="aju">Ajustes</button></div>
+  <h3>Seu progresso</h3><div id="prog"></div>
+  <h3>Sua posição no mapa</h3>
+  <p class="mute">Toque e segure no mapa para marcar onde você está. A IA usa isso para "perto de mim".</p>
+  <button class="btn s" id="hereClr">Apagar posição</button>
   <h3>Backup</h3>
-  <p class="mute">Seu progresso fica salvo neste computador, neste navegador. Copie o backup de vez em quando.</p>
-  <div class="btns"><button class="btn s" id="bkC">Copiar backup</button><button class="btn s" id="bkI">Importar backup</button></div>
-  <textarea id="bkT" class="in" style="display:none;height:90px;padding:8px" placeholder="Cole o backup aqui e toque em Importar de novo"></textarea>
+  <p class="mute">O progresso fica salvo neste aparelho. Copie o backup para levar para outro.</p>
+  <div class="btns"><button class="btn s" id="bkC">Copiar backup</button><button class="btn s" id="bkI">Colar backup</button></div>
+  <textarea id="bkT" class="in" style="display:none;height:90px;padding:8px" placeholder="Cole o backup e toque em Colar backup de novo"></textarea>
   <h3>Fontes e créditos</h3><div id="cred" class="mute"></div>
-  <p class="mute">LeonidaExplore é um guia de fã, não oficial. Não tem ligação com a Rockstar Games.</p>
+  <p class="mute">LeonidaExplore é um guia de fã, não oficial, sem ligação com a Rockstar Games.</p>
 </section>
+
 <section class="view" id="v-aju">
-  <h2>Ajustes</h2>
+  <div class="seg" role="tablist"><button data-sub="mais">Progresso</button><button data-sub="aju" class="on">Ajustes</button></div>
   <h3>Chave do Gemini</h3>
   <p class="mute" id="kInfo"></p>
-  <p class="mute">Pegue a chave em <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:var(--teal)">aistudio.google.com/apikey</a> → "Create API key". Ela fica guardada só neste computador.</p>
+  <p class="mute">Crie em <a class="lnk" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> → "Create API key".</p>
   <input class="in" id="kIn" type="password" placeholder="Cole a chave aqui" autocomplete="off">
-  <div class="btns"><button class="btn p" id="kSave">Salvar e testar</button><button class="btn s" id="kDiag">Diagnóstico</button><button class="btn s" id="kDel">Apagar chave</button></div>
-  <p id="kMsg" style="font-weight:600"></p>
+  <div class="btns"><button class="btn p" id="kSave">Salvar e testar</button><button class="btn s" id="kDiag">Diagnóstico</button><button class="btn s" id="kDel">Apagar</button></div>
+  <p id="kMsg" style="font-weight:600;font-size:13.5px;overflow-wrap:anywhere"></p>
   <p class="mute" id="mInfo"></p>
-  <label class="sw"><input type="checkbox" id="chk"> Conferir cada resposta antes de mostrar (mais seguro, um pouco mais lento)</label>
+  <label class="sw"><input type="checkbox" id="chk"> Conferir cada resposta (mais seguro, um pouco mais lento)</label>
   <h3>Base do mapa</h3>
   <p class="mute" id="bInfo"></p>
-  <p class="mute">Ela se atualiza sozinha uma vez por dia quando você abre o app.</p>
   <div class="btns"><button class="btn s" id="bUpd">Atualizar agora</button><button class="btn s" id="bClrQA">Apagar respostas guardadas</button></div>
 </section>
   </div>
-  <div id="picPrev" hidden><img id="picImg" alt="Foto escolhida"><span class="mute">Foto anexada</span><button type="button" class="btn s" id="picX">Tirar</button></div>
-  <form id="ask"><input type="file" id="pic" accept="image/*" hidden><button type="button" class="ib" id="bPic" aria-label="Foto ou print">Foto</button><textarea id="msg" rows="1" placeholder="Pergunte à IA…" aria-label="Mensagem para a IA"></textarea><button type="button" class="ib" id="mic" hidden aria-label="Falar">Falar</button><button class="ib" id="send">Enviar</button></form>
+  <div id="picPrev" hidden><img id="picImg" alt="Foto escolhida"><span class="mute">Foto anexada</span><button type="button" class="ic" id="picX" aria-label="Tirar foto"><svg><use href="#i-x"/></svg></button></div>
+  <form id="ask">
+    <input type="file" id="pic" accept="image/*" hidden>
+    <button type="button" class="ic" id="bPic" aria-label="Foto ou print"><svg><use href="#i-cam"/></svg></button>
+    <textarea id="msg" rows="1" placeholder="Pergunte à IA…" aria-label="Mensagem para a IA"></textarea>
+    <button type="button" class="ic" id="mic" hidden aria-label="Falar"><svg><use href="#i-mic"/></svg></button>
+    <button class="ic" id="send" aria-label="Enviar"><svg><use href="#i-send"/></svg></button>
+  </form>
 </div>
 
 <script src="lib/leaflet.js"></script>
-<script src="app.js?v=3"></script>
+<script src="app.js?v=5"></script>
 <style>
-.here{width:22px;height:22px;border-radius:50%;background:var(--teal);border:3px solid #fff;box-shadow:0 0 0 6px #2ad1c955}
-.num{width:28px;height:28px;border-radius:50%;background:var(--pink);color:#fff;font:800 14px/28px 'Inter Tight',sans-serif;text-align:center;border:2px solid #fff}
-.numL{width:26px;height:26px;border-radius:50%;background:var(--pink);color:#fff;font-weight:800;font-size:13px;display:grid;place-items:center;flex:none}
-.bar{height:6px;background:var(--line);border-radius:3px}.bar i{display:block;height:100%;background:var(--ok);border-radius:3px}
-.vid{display:inline-block;margin-top:4px;color:var(--teal);font-size:13px;font-weight:600}
-.src a,#cred a{color:var(--teal)}
-.alert{background:#3a1220;border:1px solid var(--pink);border-radius:12px;padding:10px 12px;margin:8px 0}.alert ul{margin:6px 0;padding-left:20px}
-.psv{background:var(--bg);border-left:4px solid var(--pink);padding:8px 10px;border-radius:6px}
-.divg{color:var(--sun)!important}
-.upimg{display:block;max-width:180px;border-radius:8px;margin-bottom:6px}
-#picPrev{display:flex;gap:10px;align-items:center;padding:6px 10px 0}#picPrev[hidden]{display:none}#picPrev img{width:56px;height:56px;object-fit:cover;border-radius:8px}
-#ask .ib{padding:0 10px}
-.leaflet-control-attribution{font-size:10px;background:#0e1220aa!important;color:#cfd6ea}.leaflet-control-attribution a{color:#cfd6ea}
-@media(max-width:899px){.leaflet-bottom{bottom:auto;top:62px}}
+.here{width:22px;height:22px;border-radius:50%;background:var(--teal);border:3px solid #fff;box-shadow:0 0 0 6px #19d3c555}
+.num{width:28px;height:28px;border-radius:50%;background:var(--vc);color:#fff;font:700 13px/28px Inter,sans-serif;text-align:center;border:2px solid #fff}
 </style>
 </body>
 </html>
