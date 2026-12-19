@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 9;
+const APP_VER = 10;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const OGM = 'https://gta6.fbritoferreira.com/';
 const GTADB_URL = 'https://raw.githubusercontent.com/rolux/gtadb.org/main/map/data/6/landmarks.json';
@@ -397,29 +397,36 @@ async function gfetch(path, body) {
   }
 }
 let modelTried = false;
-let lastCall = 0;
-async function gem(body, tries = 0) {
-  const gap = 2500 - (Date.now() - lastCall); if (gap > 0) await sleep(gap); lastCall = Date.now();
-  const k = cfg.k; if (!k) throw Object.assign(new Error('Falta a chave do Gemini (aba Ajustes).'), { code: 'nokey' });
+/* Gemini: dois modelos (principal + reserva "lite"), cada um com a própria cota por minuto.
+   Quando um estoura, o pedido vai para o outro na hora; só espera se os dois estiverem no limite. */
+const RL = {};
+const models = () => [cfg.model, localStorage.getItem('lp-lite') || ''].filter((m, i, a) => m && a.indexOf(m) === i);
+async function gem(body, pref = 'main') {
+  if (!cfg.k) throw Object.assign(new Error('Falta a chave do Gemini (Mais → Ajustes).'), { code: 'nokey' });
   if (!cfg.model) await pickModel(true);
-  const r = await gfetch('models/' + cfg.model + ':generateContent', body);
-  if (r.status === 429 || r.status === 503) {
-    let j = {}, msg = ''; try { j = await r.json(); msg = (j.error && j.error.message) || ''; } catch (e) { }
-    if (/limit: ?0\b/.test(msg) && !modelTried) { modelTried = true; localStorage.removeItem('lp-model'); await pickModel(true); return gem(body, tries); }
-    const daily = ((j.error && j.error.details) || []).some(d => (d.violations || []).some(v => /PerDay/i.test(v.quotaId || '')));
-    if (daily && tries >= 1) {
-      const used = JSON.parse(sessionStorage.getItem('lp-out') || '[]'); used.push(cfg.model); sessionStorage.setItem('lp-out', JSON.stringify(used));
-      try { const old = cfg.model; localStorage.removeItem('lp-model'); await pickModel(true, used); status('O limite de hoje do ' + old + ' acabou; troquei para ' + cfg.model + '.'); return gem(body, 0); }
-      catch (e) { throw Object.assign(new Error('O limite grátis de hoje acabou em todos os modelos do Gemini. Ele volta às 5h da manhã (horário de Brasília). (Google: ' + msg.slice(0, 160) + ')'), { code: 'quota' }); }
+  for (let tries = 0; tries < 10; tries++) {
+    let ms = models(); if (pref === 'lite') ms.reverse();
+    const now = Date.now(); const free = ms.find(m => !(RL[m] > now));
+    if (!free) {
+      const until = Math.min(...ms.map(m => RL[m]));
+      if (until - now > 3600e3) throw Object.assign(new Error('O limite grátis de hoje do Gemini acabou. Ele volta à meia-noite do horário do Pacífico (5h em Brasília).'), { code: 'quota' });
+      for (let t = Math.ceil((until - Date.now()) / 1000); t > 0; t--) { status('Limite grátis por minuto do Gemini. Continuo sozinho em ' + t + ' s…'); await sleep(1000); }
+      status('Continuando…'); continue;
     }
-    if (tries >= 5) throw Object.assign(new Error('O Gemini continua recusando por limite. Tente de novo em alguns minutos. (Google: ' + msg.slice(0, 160) + ')'), { code: 'quota' });
-    let wait = 20; const d = ((j.error && j.error.details) || []).find(x => x.retryDelay); if (d) wait = parseFloat(d.retryDelay) + 1;
-    for (let t = Math.round(wait); t > 0; t--) { status('O plano grátis do Gemini limita pedidos por minuto. Continuo sozinho em ' + t + ' s…'); await sleep(1000); }
-    status('Continuando…'); return gem(body, tries + 1);
+    const r = await gfetch('models/' + free + ':generateContent', body);
+    if (r.status === 429 || r.status === 503) {
+      let j = {}, msg = ''; try { j = await r.json(); msg = (j.error && j.error.message) || ''; } catch (e) { }
+      const det = (j.error && j.error.details) || [];
+      const daily = det.some(d => (d.violations || []).some(v => /PerDay/i.test(v.quotaId || '')));
+      if (/limit: ?0\b/.test(msg) || daily) { RL[free] = Date.now() + 6 * 3600e3; if (models().every(m => RL[m] > Date.now())) { try { await pickModel(true, Object.keys(RL).filter(m => RL[m] > Date.now())); } catch (e) { } } continue; }
+      const d = det.find(x => x.retryDelay); RL[free] = Date.now() + ((d ? parseFloat(d.retryDelay) : 20) + 1) * 1000;
+      continue;
+    }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error((j.error && j.error.message) || ('erro ' + r.status));
+    return j;
   }
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error((j.error && j.error.message) || ('erro ' + r.status));
-  return j;
+  throw Object.assign(new Error('O Gemini está recusando pedidos agora. Tente de novo em alguns minutos.'), { code: 'quota' });
 }
 const textOf = j => ((j.candidates || [])[0]?.content?.parts || []).filter(p => p.text && !p.thought).map(p => p.text).join('');
 async function pickModel(silent, skip = []) {
@@ -429,14 +436,17 @@ async function pickModel(silent, skip = []) {
   const ms = (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent') && /gemini/.test(m.name) && !/image|tts|audio|embedding|live|robotics|computer/.test(m.name)).map(m => m.name.replace('models/', ''));
   const score = m => (/flash/.test(m) ? 0 : 10) + (/lite/.test(m) ? 3 : 0) + (/preview|exp/.test(m) ? 2 : 0) + (/latest/.test(m) ? 1 : 0);
   const cand = ms.filter(m => !skip.includes(m)).sort((a, b) => score(a) - score(b) || b.localeCompare(a));
-  const tried = [];
-  for (const m of cand.slice(0, 8)) {
-    if (!silent) status('Testando o modelo ' + m + '…');
+  const tried = []; let main = '', lite = '';
+  const order = [...cand.filter(m => !/lite/.test(m)).slice(0, 5), ...cand.filter(m => /lite/.test(m)).slice(0, 4)];
+  for (const m of order) {
+    if (main && lite) break; if (main && !/lite/.test(m)) continue;
+    if (!silent) status('Testando o modelo ' + m + '…'); if (!silent) $('#kMsg').textContent = 'Testando o modelo ' + m + '…';
     const t = await gfetch('models/' + m + ':generateContent', { contents: [{ role: 'user', parts: [{ text: 'Responda só: ok' }] }] });
-    if (t.ok) { localStorage.setItem('lp-model', m); renderSettings(); return m; }
-    let mm = ''; try { mm = (await t.json()).error.message; } catch (e) { } tried.push(m + ': ' + mm.slice(0, 120));
-    await sleep(1200);
+    if (t.ok) { if (!main) main = m; else if (!lite) lite = m; }
+    else { let mm = ''; try { mm = (await t.json()).error.message; } catch (e) { } tried.push(m + ': ' + mm.slice(0, 120)); }
+    await sleep(800);
   }
+  if (main) { localStorage.setItem('lp-model', main); if (lite) localStorage.setItem('lp-lite', lite); else localStorage.removeItem('lp-lite'); renderSettings(); return main; }
   throw new Error('Nenhum modelo do Gemini respondeu no plano grátis. Detalhes: ' + tried.join(' | '));
 }
 function parse(t) { const a = t.indexOf('{'), b = t.lastIndexOf('}'); if (a < 0 || b < a) return null; try { return JSON.parse(t.slice(a, b + 1)); } catch (e) { return null; } }
@@ -473,7 +483,7 @@ async function verify(q, a, img) {
 Responda SOMENTE com o JSON corrigido, no mesmo formato.
 PERGUNTA: ${q}
 RESPOSTA: ${a.texto}
-RESULTADOS: ${JSON.stringify(a.ev).slice(0, 60000)}` }, ...(img ? [{ inlineData: { mimeType: 'image/jpeg', data: img } }] : [])] }], generationConfig: { temperature: 0 } });
+RESULTADOS: ${JSON.stringify(a.ev).slice(0, 60000)}` }, ...(img ? [{ inlineData: { mimeType: 'image/jpeg', data: img } }] : [])] }], generationConfig: { temperature: 0 } }, 'lite');
   return parse(textOf(j));
 }
 let busy = false;
@@ -591,14 +601,14 @@ $('#guiL').addEventListener('click', e => {
 /* ---------- ajustes ---------- */
 function renderSettings() {
   $('#kInfo').textContent = cfg.k ? 'Chave salva neste aparelho (termina em …' + cfg.k.slice(-4) + ').' : 'Nenhuma chave salva ainda.';
-  $('#mInfo').textContent = cfg.model ? 'Modelo em uso: ' + cfg.model : 'O modelo é escolhido sozinho ao testar a chave.';
+  $('#mInfo').textContent = cfg.model ? 'Modelos em uso: ' + cfg.model + (localStorage.getItem('lp-lite') ? ' + reserva ' + localStorage.getItem('lp-lite') : '') + '. Quando um bate o limite por minuto, o outro assume.' : 'Os modelos são escolhidos sozinhos ao testar a chave.';
   $('#chk').checked = cfg.check;
   $('#bInfo').textContent = BASEINFO.text || '';
 }
 $('#kSave').onclick = async () => {
   const v = $('#kIn').value.trim(); if (v) localStorage.setItem('lp-key', v);
   if (!cfg.k) { $('#kMsg').textContent = 'Cole a chave na caixa primeiro.'; return; }
-  $('#kMsg').textContent = 'Testando a chave e escolhendo um modelo grátis…'; localStorage.removeItem('lp-model');
+  $('#kMsg').textContent = 'Testando a chave e escolhendo os modelos grátis…'; localStorage.removeItem('lp-model'); localStorage.removeItem('lp-lite');
   try { const m = await pickModel(false); $('#kMsg').textContent = '✓ Tudo certo! Usando ' + m + '. Pode ir para a aba IA.'; $('#kIn').value = ''; renderSettings(); }
   catch (e) { $('#kMsg').textContent = '✗ ' + e.message; }
 };
@@ -612,7 +622,7 @@ $('#kDiag').onclick = async () => {
   }
   $('#kMsg').textContent = out.join(' | ');
 };
-$('#kDel').onclick = () => { localStorage.removeItem('lp-key'); localStorage.removeItem('lp-model'); renderSettings(); $('#kMsg').textContent = 'Chave apagada deste aparelho.'; };
+$('#kDel').onclick = () => { localStorage.removeItem('lp-key'); localStorage.removeItem('lp-model'); localStorage.removeItem('lp-lite'); renderSettings(); $('#kMsg').textContent = 'Chave apagada deste aparelho.'; };
 $('#chk').onchange = e => localStorage.setItem('lp-check', e.target.checked ? '1' : '0');
 $('#bUpd').onclick = async () => { $('#bInfo').textContent = 'Atualizando…'; const b = await loadBase(true); useBase(b); drawAll(); renderKinds(); renderProg(); };
 $('#bClrQA').onclick = async () => { try { indexedDB.deleteDatabase('leonida-pocket'); } catch (e) { } note('Respostas guardadas apagadas. A base será baixada de novo na próxima abertura.'); };
@@ -646,6 +656,7 @@ const T0 = Date.now();
     initMap(); drawAll(); renderKinds(); renderSaved(); renderProg(); setHere(); renderRoute(); renderGuide();
     const lw = Date.now() - T0; setTimeout(() => $('#load').remove(), Math.max(0, 1200 - lw));
     if (!cfg.k) keyHelp(); renderAlert(true);
+    if (cfg.k && !localStorage.getItem('lp-lite') && !localStorage.getItem('lp-lite-tried')) { localStorage.setItem('lp-lite-tried', '1'); pickModel(true).catch(() => { }); }
   } catch (e) { $('#lmsg').textContent = 'Não consegui abrir: ' + (e.message || e); console.error(e); }
 })();
 }
