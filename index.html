@@ -212,7 +212,7 @@ p{margin:6px 0}.mute{color:var(--mute);font-size:13.5px}
   <div class="btns"><button class="btn p" id="kSave">Salvar e testar</button><button class="btn s" id="kDiag">Diagnóstico</button><button class="btn s" id="kDel">Apagar</button></div>
   <p id="kMsg" style="font-weight:600;font-size:13.5px;overflow-wrap:anywhere"></p>
   <p class="mute" id="mInfo"></p>
-  <label class="sw"><input type="checkbox" id="chk"> Conferir cada resposta (mais seguro, um pouco mais lento)</label>
+  <p class="mute">Cada pergunta usa uma única chamada ao Gemini, já com a busca do Google.</p><input type="checkbox" id="chk" hidden>
   <h3>Base do mapa</h3>
   <p class="mute" id="bInfo"></p>
   <div class="btns"><button class="btn s" id="bUpd">Atualizar agora</button><button class="btn s" id="bClrQA">Apagar respostas guardadas</button></div>
@@ -229,7 +229,7 @@ p{margin:6px 0}.mute{color:var(--mute);font-size:13.5px}
 </div>
 
 <script src="lib/leaflet.js"></script>
-<script src="app.js?v=10"></script>
+<script src="app.js?v=11"></script>
 <style>
 .here{width:22px;height:22px;border-radius:50%;background:var(--teal);border:3px solid #fff;box-shadow:0 0 0 6px #19d3c555}
 #toast{position:fixed;z-index:1500;left:50%;top:calc(66px + env(safe-area-inset-top));transform:translate(-50%,-20px);opacity:0;pointer-events:none;background:#1d1140f2;border:1px solid var(--pink);color:#fff;padding:10px 14px;border-radius:14px;font-size:14px;max-width:88vw;transition:.25s}#toast.on{opacity:1;transform:translate(-50%,0)}

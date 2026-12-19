@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 10;
+const APP_VER = 11;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const OGM = 'https://gta6.fbritoferreira.com/';
 const GTADB_URL = 'https://raw.githubusercontent.com/rolux/gtadb.org/main/map/data/6/landmarks.json';
@@ -246,7 +246,7 @@ function openItem(id) {
   <div class="btns"><button class="btn p" data-done="${esc(r.i)}">${S.done[r.i] ? 'Feito ✓' : 'Marcar como feito'}</button><button class="btn" id="iNear">O que tem perto</button><button class="btn" id="iAsk">Perguntar à IA</button></div>`;
   if (r.s) setImg($('#iImg'), r);
   $('#iNear').onclick = () => showResults('Perto de ' + r.n, nearby(r.x, r.y, 8, null, 40).map(x => x.id));
-  $('#iAsk').onclick = () => ask(`Me explica "${r.n}" (ponto ${r.i} do mapa): o que é, o que dá para fazer ali e dicas úteis.`);
+  $('#iAsk').onclick = () => ask(`Me explica "${r.n}": o que é, o que dá para fazer ali e dicas úteis.`, false, null, r.i);
 }
 
 /* ---------- busca manual ---------- */
@@ -486,25 +486,87 @@ RESPOSTA: ${a.texto}
 RESULTADOS: ${JSON.stringify(a.ev).slice(0, 60000)}` }, ...(img ? [{ inlineData: { mimeType: 'image/jpeg', data: img } }] : [])] }], generationConfig: { temperature: 0 } }, 'lite');
   return parse(textOf(j));
 }
-let busy = false;
-async function ask(q, force, img) {
+/* ===== IA em UMA chamada: o app recupera os dados localmente e manda tudo junto
+   (padrão "recupera e depois gera"). A busca do Google vai ligada na mesma chamada. ===== */
+let busy = false, selId = null;
+function retrieve(q) {
+  const STOP = new Set(['onde', 'fica', 'ficam', 'como', 'qual', 'quais', 'que', 'tem', 'pra', 'para', 'com', 'dos', 'das', 'uma', 'um', 'meu', 'minha', 'mais', 'perto', 'quero', 'todos', 'todas', 'me', 'mostra', 'explica', 'sobre', 'isso', 'esse', 'essa', 'ponto', 'mapa', 'the', 'and', 'what', 'where']);
+  const w = nrm(q).replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(x => x.length > 2 && !STOP.has(x));
+  const sc = new Map();
+  for (const r of DB) {
+    const nm = nrm(r.n + ' ' + (r.ne || '')), h = r._h || (r._h = nrm([r.n, r.ne, r.t, kname(r.k), (KINDS[r.k] || {}).en, r.r, r.a, r.c, (r.g || []).join(' '), r.d, r.de, r.w].join(' ')));
+    let s = 0; for (const x of w) { if (nm.includes(x)) s += 3; else if (h.includes(x)) s += 1; }
+    if (s) sc.set(r, s);
+  }
+  return [...sc.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([r]) => r);
+}
+function applyMapFilter(f) {
+  if (!f) return [];
+  let rs = DB;
+  const cats = (f.categorias || []).filter(k => KINDS[k]);
+  if (cats.length) rs = rs.filter(r => cats.includes(r.k));
+  if (f.distrito) rs = rs.filter(r => r.r === f.distrito);
+  if (f.etiqueta) rs = rs.filter(r => (r.g || []).some(t => nrm(t).includes(nrm(f.etiqueta))));
+  if (f.texto) { const ids = new Set(textSearch(f.texto, 5000).map(r => r.i)); rs = rs.filter(r => ids.has(r.i)); }
+  if (f.ultimate) rs = rs.filter(r => r.u);
+  if (f.nao_feitos) rs = rs.filter(r => !S.done[r.i]);
+  if (f.com_codigo) rs = rs.filter(r => r.c);
+  if (f.perto_de) { const c = f.perto_de === 'aqui' ? S.here : BY[f.perto_de]; if (c) rs = rs.filter(r => Math.hypot(r.x - c.x, r.y - c.y) <= (f.raio || 12)).sort((a, b) => Math.hypot(a.x - c.x, a.y - c.y) - Math.hypot(b.x - c.x, b.y - c.y)); }
+  if (!cats.length && !f.distrito && !f.etiqueta && !f.texto && !f.perto_de && !f.ultimate && !f.com_codigo) return [];
+  return rs.slice(0, Math.min(f.limite || 400, 400)).map(r => r.i);
+}
+function nnOrder(ids) { const rs = ids.map(i => BY[i]).filter(Boolean); if (!rs.length) return []; let cur = S.here || rs[0]; const out = [], left = [...rs]; while (left.length) { let bi = 0, bd = 1e9; left.forEach((r, i) => { const d = Math.hypot(r.x - cur.x, r.y - cur.y); if (d < bd) { bd = d; bi = i; } }); cur = left.splice(bi, 1)[0]; out.push(cur.i); } return out; }
+function buildPrompt(q, pointId) {
+  const cand = retrieve(q); const ctx = {};
+  if (pointId && BY[pointId]) { const r = BY[pointId]; ctx.ponto_selecionado = Object.assign(brief(r), { desc: r.d, desc_en: r.de, dica: r.cl, endereco_real: r.ra }); ctx.perto_do_ponto = nearby(r.x, r.y, 6, null, 15).filter(x => x.id !== r.i); }
+  if (S.here) ctx.perto_do_jogador = nearby(S.here.x, S.here.y, 8, null, 20);
+  if (cand.length) ctx.pontos_relacionados = cand.map(brief);
+  const g = guideSearch(q); ctx.guia = { progresso: g.progresso_do_jogador, perdiveis_relacionados: g.perdiveis_relacionados.slice(0, 8), pontos_sem_volta: (GUIDE.caps || []).map(c => 'Cap. ' + c.n + ': ' + c.psv) };
+  if (/miss|cap[ií]tulo|ordem|hist[oó]ria/i.test(q)) ctx.guia.missoes = g.capitulos;
+  return `Você é a IA do app "Leonida Explorer", guia de GTA VI (lançado em 19/11/2026). Responda em português do Brasil, direto, como um amigo que manja do jogo.
+Você responde qualquer dúvida de GTA VI. Para fatos que não estão nos DADOS DO APP, use a Busca Google (guias, wikis, fóruns, vídeos) e cite. Não use GTA V nem rumores. Se não achar, diga que não encontrou. Se fontes divergirem, diga.
+O app executa ações no mapa por você. Nunca invente ids: só use ids que aparecem nos DADOS DO APP.
+CATEGORIAS (chave=nome): ${Object.entries(KINDS).map(([k, v]) => k + '=' + v.pt).join('; ')}
+DISTRITOS: ${DISTN.join(', ')}
+JOGADOR: tem a Ultimate Edition; ${Object.keys(S.done).length} pontos marcados como feitos; posição marcada no mapa: ${S.here ? 'sim' : 'não'}.
+DADOS DO APP: ${JSON.stringify(ctx)}
+RESPONDA SOMENTE com JSON:
+{"resposta":"texto","titulo":"título curto","mostrar":["ids dos DADOS DO APP a destacar"],"filtro_mapa":null ou {"categorias":["chaves"],"distrito":null,"etiqueta":null,"texto":null,"perto_de":null ou "aqui" ou "id","raio":12,"nao_feitos":false,"com_codigo":false,"ultimate":false},"roteiro":null ou [{"id":"id","fazer":"o que fazer"}] ou {"usar_filtro":true,"fazer":"o que fazer em cada parada"},"video":null ou {"url":"link do YouTube","minuto":"mm:ss"}}
+- Use "filtro_mapa" quando o pedido for uma categoria ou região inteira (ex.: todos os flamingos de Vice City, lojas de armas perto de mim): o app calcula todos os pontos sozinho.
+- Use "roteiro" só se pedirem rota, ordem ou passo a passo.
+PERGUNTA: ${q}`;
+}
+async function ask(q, force, img, pointId) {
   q = q.trim(); if (busy || (!q && !img)) return; if (!q) q = 'O que é isto e onde fica?';
   tab('chat'); const um = addMsg('u', q); if (img) { const im = document.createElement('img'); im.src = 'data:image/jpeg;base64,' + img; im.className = 'upimg'; um.prepend(im); }
   if (!cfg.k) { keyHelp(); return; }
-  const ck = 'qa:' + nrm(q).replace(/\s+/g, ' ');
+  const ck = 'qa2:' + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
   if (!force && !img) { const c = await idb.get(ck); if (c && Date.now() - c.at < 7 * 864e5) { show(c.out, q, c.at); return; } }
   busy = true; $('#send').disabled = true; stMsg = addMsg('s', 'Pensando…');
   try {
-    const a = await agent(q, img);
-    let out = a.json;
-    if (out && cfg.check && (img || a.ev.some(e => e.ferramenta === 'pesquisar_web' || e.ferramenta === 'assistir_video'))) { const v = await verify(q, a, img); if (v) out = v; }
+    const parts = [];
+    if (img) parts.push({ inlineData: { mimeType: 'image/jpeg', data: img } });
+    const yt = (q.match(/https:\/\/(www\.)?(youtube\.com\/watch\?v=[\w-]+|youtu\.be\/[\w-]+)/) || [])[0];
+    if (yt) parts.push({ fileData: { fileUri: yt } });
+    parts.push({ text: buildPrompt(q, pointId) + (img ? '\nO jogador mandou uma imagem (foto da TV ou print): descreva só o que dá para ver e, se for um lugar, ligue aos DADOS DO APP.' : '') });
+    status(yt ? 'Assistindo o vídeo e respondendo…' : 'Pesquisando e respondendo…');
+    const j = await gem({ contents: [...history.slice(-6), { role: 'user', parts }], tools: [{ google_search: {} }], generationConfig: { temperature: 0.3 } });
+    const txt = textOf(j); let out = parse(txt);
+    const ch = ((j.candidates || [])[0]?.groundingMetadata?.groundingChunks || []).map(c => c.web).filter(Boolean);
     stMsg.remove(); stMsg = null;
-    if (!out) { addMsg('a', a.texto || 'Não consegui montar a resposta. Tente de novo.'); return; }
-    history.push({ role: 'user', parts: [{ text: q }] }, { role: 'model', parts: [{ text: (out.resposta || '') + ((out.mostrar || []).length ? '\n[ids mostrados: ' + out.mostrar.slice(0, 40).join(', ') + ']' : '') }] });
+    if (!out) { addMsg('a', txt || 'Não consegui montar a resposta. Tente de novo.'); return; }
+    const fids = applyMapFilter(out.filtro_mapa);
+    out.mostrar = [...new Set([...(out.mostrar || []).filter(i => BY[i]), ...fids])];
+    if (out.roteiro && !Array.isArray(out.roteiro) && out.roteiro.usar_filtro) out.roteiro = nnOrder(fids).map(id => ({ id, fazer: out.roteiro.fazer || '' }));
+    if (out.video && out.video.url && out.roteiro && out.roteiro[0]) Object.assign(out.roteiro[0], { video: out.video.url, minuto: out.video.minuto });
+    out.fontes = ch.map(w => ({ titulo: w.title, url: w.uri }));
+    if (out.video && /^https:\/\//.test(out.video.url || '')) out.fontes.unshift({ titulo: 'Vídeo' + (out.video.minuto ? ' (' + out.video.minuto + ')' : ''), url: out.video.url });
+    delete out.filtro;
+    history.push({ role: 'user', parts: [{ text: q }] }, { role: 'model', parts: [{ text: out.resposta || '' }] });
     if (!img) await idb.set(ck, { at: Date.now(), out }); show(out, q);
   } catch (e) {
     if (stMsg) { stMsg.remove(); stMsg = null; }
-    if (e.code === 'nokey') keyHelp(); else addMsg('s', 'Deu erro: ' + (e.message || e) + (/fetch|network/i.test(e.message) ? ' — confira a internet.' : ''));
+    if (e.code === 'nokey') keyHelp(); else addMsg('s', 'Deu erro: ' + (e.message || e));
   } finally { busy = false; $('#send').disabled = false; }
 }
 function show(out, q, cachedAt) {
