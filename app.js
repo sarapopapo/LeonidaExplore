@@ -1,0 +1,589 @@
+/* LeonidaExplore — mapa, guia e IA (Gemini) de GTA VI */
+{
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const OGM = 'https://gta6.fbritoferreira.com/';
+const GTADB_URL = 'https://raw.githubusercontent.com/rolux/gtadb.org/main/map/data/6/landmarks.json';
+const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
+
+let DB = [], BY = {}, META, KINDS, PACKS, GUIDE, DIST = [], DISTN = [], BASEINFO = {};
+const S = { done: {}, saved: [], routes: [], here: null, mis: {}, per: {} };
+const F = { kinds: new Set(), dist: '', notdone: false, photo: false, ult: false, ids: null, label: '' };
+let map, layer, hl, routeL, hereM, renderer, route = [], history = [], hlIds = new Set();
+
+/* ---------- armazenamento ---------- */
+const idb = (() => {
+  let dbp;
+  const open = () => dbp || (dbp = new Promise((res, rej) => { const r = indexedDB.open('leonida-pocket', 1); r.onupgradeneeded = () => { r.result.createObjectStore('kv'); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
+  return {
+    async get(k) { try { const d = await open(); return await new Promise(r => { const q = d.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => r(q.result); q.onerror = () => r(undefined); }); } catch (e) { return undefined; } },
+    async set(k, v) { try { const d = await open(); await new Promise(r => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = r; t.onerror = r; }); } catch (e) { } }
+  };
+})();
+const LS = 'lp-state-v1';
+try { Object.assign(S, JSON.parse(localStorage.getItem(LS) || '{}')); } catch (e) { }
+S.mis = S.mis || {}; S.per = S.per || {};
+const save = () => { try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) { } };
+const cfg = { get k() { return localStorage.getItem('lp-key') || ''; }, get model() { return localStorage.getItem('lp-model') || ''; }, get check() { return localStorage.getItem('lp-check') !== '0'; } };
+
+/* ---------- carregar ---------- */
+async function getJSON(u, onp) {
+  const r = await fetch(u, { cache: 'no-cache' }); if (!r.ok) throw new Error(u + ' ' + r.status);
+  if (!onp || !r.body) return r.json();
+  const rd = r.body.getReader(); let got = 0, parts = [];
+  for (; ;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; onp(got); }
+  return JSON.parse(new TextDecoder().decode(await new Blob(parts).arrayBuffer()));
+}
+const chunkCache = {}, urlCache = {};
+function chunk(folder, p, n) { const k = folder + n; return chunkCache[k] || (chunkCache[k] = fetch(`${folder}/${p}${n}.webp`).then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); })); }
+async function packURL(kind, key) {
+  const ck = kind + key; if (urlCache[ck]) return urlCache[ck];
+  const e = PACKS[kind][key]; if (!e) return null;
+  const buf = await chunk(kind, kind === 'shots' ? 's' : 't', e[0]);
+  return urlCache[ck] = URL.createObjectURL(new Blob([buf.slice(e[1], e[1] + e[2])], { type: 'image/webp' }));
+}
+function setImg(img, r) {
+  const fb = () => packURL('shots', r.i).then(u => { if (u) img.src = u; else img.remove(); }).catch(() => img.remove());
+  if (typeof r.s === 'string') { img.onerror = () => { img.onerror = null; fb(); }; img.src = OGM + r.s; } else fb();
+}
+
+/* ---------- unir as bases (mesma lógica do script que testamos) ---------- */
+const TAGMAP = { '#guns': 'Loja de armas', '#bar': 'Bar', '#food': 'Restaurante', '#fastfood': 'Fast food', '#convenience': 'Loja de conveniência', '#gas': 'Posto de gasolina', '#hair': 'Barbearia/salão', '#bank': 'Banco', '#electronics': 'Eletrônicos', '#modshop': 'Oficina de tunagem', '#liquor': 'Loja de bebidas', '#garage': 'Garagem', '#shoes': 'Sapatos', '#pawn': 'Loja de penhores', '#paynspray': "Pay 'n' Spray", '#tattoos': 'Tatuagem', '#gym': 'Academia', '#jewels': 'Joalheria', '#police': 'Polícia', '#safehouse': 'Esconderijo', '#carwash': 'Lava-rápido', '#loans': 'Empréstimos', '#airport': 'Aeroporto', '#train': 'Trem', '#metro': 'Metrô', '#stripclub': 'Clube de strip', '#nightclub': 'Boate', '#golf': 'Golfe', '#tennis': 'Tênis', '#racetrack': 'Pista de corrida', '#souvenirs': 'Lembranças', '#thrift': 'Brechó', '#formal': 'Roupa social', '#casual': 'Roupa casual', '#streetfood': 'Comida de rua', 'hotel': 'Hotel', 'residential': 'Residencial', 'retail': 'Comércio', 'enterable': 'Com interior', 'landmark': 'Ponto turístico', 'government': 'Governo', 'industrial': 'Industrial', 'leisure': 'Lazer', 'natural': 'Natureza', 'transportation': 'Transporte', 'restaurant': 'Restaurante', 'marina': 'Marina', 'demolished': 'Demolido', 'closed': 'Fechado', 'construction': 'Em obras', 'unconfirmed': 'Não confirmado' };
+const key = s => nrm(s).replace(/[^a-z0-9]/g, '');
+function inside(x, y, ring) { let c = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [xi, yi] = ring[i], [xj, yj] = ring[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi + 1e-12) + xi) c = !c; } return c; }
+const districtOf = (x, y) => { for (const d of DIST) if (d.rings.some(r => inside(x, y, r))) return d.name; return undefined; };
+function merge(L, P, CAT, T, G, SAFES) {
+  const kinds = {}, recs = [];
+  for (const k of CAT.kinds) kinds[k.key] = { pt: T.kinds[k.key] || k.name, en: k.name, g: T.groups[k.group] || k.group, c: k.colour };
+  const add = r => { for (const k in r) if (r[k] === undefined || r[k] === null || r[k] === '' || (Array.isArray(r[k]) && !r[k].length)) delete r[k]; recs.push(r); return r; };
+  for (const o of L) {
+    const dpt = (T.items[o.id] || {}).d, npt = T.names[o.name] || o.name;
+    add({ i: o.id, k: o.kind, x: o.x, y: o.y, n: npt, ne: npt !== o.name ? o.name : undefined, t: T.types[o.type] || o.type, d: dpt || o.description, de: dpt && dpt !== o.description ? o.description : undefined, s: o.screenshot || undefined, a: o.area, u: o.edition === 'ultimate' ? 1 : undefined, src: 'ogm', url: (o.source_urls || []).filter(u => /^https:\/\//.test(u)) });
+  }
+  for (const p of P) {
+    if (!kinds[p.kind]) kinds[p.kind] = { pt: T.kinds[p.kind] || (p.kind[0].toUpperCase() + p.kind.slice(1)), en: p.kind, g: 'Locais', c: '#9aa5b1' };
+    add({ i: p.id, k: p.kind, x: p.x, y: p.y, n: T.names[p.name] || p.name, a: p.area, ra: p.real_life, sv: p.service, src: 'ogm-place' });
+  }
+  const grid = new Map(); recs.forEach((r, i) => { const g = Math.floor(r.x) + ',' + Math.floor(r.y); (grid.get(g) || grid.set(g, []).get(g)).push(i); });
+  const near = (x, y, rad) => { const out = []; for (let gx = Math.floor(x - rad) - 1; gx <= x + rad + 1; gx++)for (let gy = Math.floor(y - rad) - 1; gy <= y + rad + 1; gy++)for (const i of grid.get(gx + ',' + gy) || []) if (Math.hypot(recs[i].x - x, recs[i].y - y) <= rad) out.push(i); return out; };
+  const [cx, cy] = [META.fitcx, META.fitcy];
+  for (const [k, v] of Object.entries(G)) {
+    if (!v[1]) continue;
+    const x = cx[0] * v[1][0] + cx[1] * v[1][1] + cx[2], y = cy[0] * v[1][0] + cy[1] * v[1][1] + cy[2];
+    const tags = (v[6] || []).filter(t => !t.startsWith('//') && !/^l\d$/.test(t) && !t.startsWith('@'));
+    const parts = String(v[0] || '').split(','), nm = parts[0].trim(), area = parts.slice(1).map(s => s.trim()).join(', ') || undefined;
+    const g = tags.map(t => TAGMAP[t] || t.replace(/^#/, ''));
+    const hit = nm && nm !== '?' ? near(x, y, 1.2).find(i => key(recs[i].ne || recs[i].n) === key(nm)) : undefined;
+    if (hit !== undefined) { const r = recs[hit]; r.gt = k; if (g.length) r.g = g; if (v[3] && !r.ra) r.ra = v[3]; }
+    else add({ i: 'gtadb-' + k, k: 'gtadb', x: +x.toFixed(1), y: +y.toFixed(1), n: nm && nm !== '?' ? nm : 'Prédio sem nome' + (area ? ' — ' + area : ''), a: area, ra: v[3], g, gt: k, src: 'gtadb', unc: (tags.includes('unconfirmed') || String(v[0]).includes('?')) ? 1 : undefined });
+  }
+  kinds.gtadb = { pt: 'Lugares do GTADB', en: 'GTADB places', g: 'Locais', c: '#8d99ae' };
+  for (const s of SAFES) {
+    const info = { c: s.code + (s.alt && s.alt.length ? ' (alt.: ' + s.alt.join(', ') + ')' : ''), w: s.where, cl: s.clue, st: s.status, sfu: s.url };
+    const cand = near(s.x, s.y, 3).filter(i => recs[i].k === 'safe').sort((a, b) => Math.hypot(recs[a].x - s.x, recs[a].y - s.y) - Math.hypot(recs[b].x - s.x, recs[b].y - s.y));
+    if (cand.length) Object.assign(recs[cand[0]], info);
+    else add({ i: 'safecode-' + s.slug, k: 'safe', x: s.x, y: s.y, n: 'Cofre — ' + s.name, t: 'Cofre com código', a: s.region, src: 'safecode', apx: 1, ...info });
+  }
+  for (const r of recs) { r.r = districtOf(r.x, r.y); if (!r.r) delete r.r; r.x = +(+r.x).toFixed(1); r.y = +(+r.y).toFixed(1); }
+  return { recs, kinds };
+}
+function fixNames() { for (const r of DB) if (!r.n || r.n === '?') r.n = (r.t || (KINDS[r.k] || {}).pt || 'Ponto') + (r.a ? ' — ' + r.a : ''); }
+function countKinds() { const c = {}; for (const r of DB) c[r.k] = (c[r.k] || 0) + 1; for (const k in KINDS) KINDS[k].n = c[k] || 0; for (const k of Object.keys(KINDS)) if (!KINDS[k].n) delete KINDS[k]; }
+
+async function loadBase(force) {
+  const cached = await idb.get('base');
+  const fresh = cached && Date.now() - cached.at < 20 * 3600e3;
+  if (cached && fresh && !force) return cached;
+  $('#lmsg').textContent = 'Baixando a versão mais nova da base de Leonida…';
+  try {
+    const [L, P, CAT, T, G, SAFES] = await Promise.all([
+      getJSON(OGM + 'data/locations.json', n => { $('#lbar').style.width = Math.min(95, n / 36000) + '%'; }),
+      getJSON(OGM + 'data/places.json'), getJSON(OGM + 'data/categories.json'), getJSON(OGM + 'data/l10n-pt-BR.json'),
+      getJSON(GTADB_URL), getJSON('data/safes.json')]);
+    try { const D2 = await getJSON(OGM + 'data/districts.json'); if (Array.isArray(D2) && D2.length) DIST = D2.map(d => ({ name: d.name, rings: d.rings })); } catch (e) { }
+    const m = merge(L, P, CAT, T, G, SAFES);
+    if (m.recs.length < 10000) throw new Error('base veio incompleta');
+    const base = { at: Date.now(), recs: m.recs, kinds: m.kinds, live: true, dist: DIST };
+    await idb.set('base', base); return base;
+  } catch (e) {
+    console.warn('atualização falhou', e);
+    if (cached) return Object.assign(cached, { stale: true });
+    $('#lmsg').textContent = 'Sem internet para atualizar; usando a base guardada no app…';
+    const recs = await getJSON('data/db.json', n => { $('#lbar').style.width = Math.min(95, n / 38400) + '%'; });
+    return { at: Date.parse(META.meta.built), recs, kinds: META.kinds, live: false, snapshot: true };
+  }
+}
+
+/* ---------- mapa ---------- */
+const LL = (x, y) => L.latLng(-y, x);
+const col = k => (KINDS[k] || {}).c || '#ccc';
+const rad = () => { const z = map.getZoom(); return z <= 0 ? 2.5 : z <= 2 ? 3.5 : 4.5; };
+function initMap() {
+  map = L.map('map', { crs: L.CRS.Simple, zoomSnap: .25, minZoom: -2, maxZoom: 7, zoomControl: false, maxBounds: [[-1150, -130], [130, 1150]], maxBoundsViscosity: .6 });
+  map.attributionControl.setPrefix(false).addAttribution('Open GTA 6 Map · GTADB · CC BY 4.0');
+  const TL = L.TileLayer.extend({ createTile(c, done) { const img = document.createElement('img'); img.alt = ''; packURL('tiles', `${c.z},${c.y},${c.x}`).then(u => { if (u) { img.onload = () => done(null, img); img.onerror = () => done(null, img); img.src = u; } else done(null, img); }).catch(() => done(null, img)); return img; } });
+  new TL('', { tileSize: 256, minZoom: -2, maxZoom: 7, minNativeZoom: -2, maxNativeZoom: 4, noWrap: true, bounds: [[-1024, 0], [0, 1024]] }).addTo(map);
+  renderer = L.canvas({ padding: .3, tolerance: 8 });
+  layer = L.layerGroup().addTo(map); hl = L.layerGroup().addTo(map); routeL = L.layerGroup().addTo(map);
+  L.control.zoom({ position: 'bottomleft' }).addTo(map);
+  const mob = innerWidth < 900;
+  map.fitBounds([[-735, 240], [-340, 625]], { paddingTopLeft: [8, 70], paddingBottomRight: [mob ? 8 : 450, mob ? innerHeight * .47 : 8] });
+  map.on('zoomend', () => { const r = rad(); layer.eachLayer(m => m.setRadius(r)); });
+  map.on('contextmenu', e => { S.here = { x: +e.latlng.lng.toFixed(1), y: +(-e.latlng.lat).toFixed(1) }; save(); setHere(); note('Posição marcada. Agora dá para perguntar "o que tem perto de mim".'); });
+}
+function setHere() { if (hereM) { hereM.remove(); hereM = null; } if (S.here) hereM = L.marker(LL(S.here.x, S.here.y), { icon: L.divIcon({ className: '', html: '<div class="here"></div>', iconSize: [22, 22] }), interactive: false }).addTo(map); }
+function pass(r) {
+  if (F.ids) return F.ids.has(r.i);
+  if (!F.kinds.has(r.k)) return false;
+  if (F.dist && r.r !== F.dist) return false;
+  if (F.notdone && S.done[r.i]) return false;
+  if (F.photo && !r.s) return false;
+  if (F.ult && !r.u) return false;
+  return true;
+}
+function marker(r, big) {
+  const m = L.circleMarker(LL(r.x, r.y), { renderer, radius: big ? 8 : rad(), weight: big ? 2.5 : 1, color: big ? '#fff' : '#0b0f1a', fillColor: S.done[r.i] ? '#6b7280' : col(r.k), fillOpacity: S.done[r.i] ? .55 : .95 });
+  m.on('click', () => openItem(r.i)); return m;
+}
+function drawAll() {
+  if (!map) return; layer.clearLayers(); let n = 0;
+  for (const r of DB) if (pass(r)) { layer.addLayer(marker(r, false)); n++; }
+  $('#bFil').textContent = F.ids ? `Filtro: ${F.ids.size}` : `Filtros · ${n}`;
+  $('#bFil').classList.toggle('on', !!(F.ids || F.dist || F.notdone || F.photo || F.ult));
+}
+function highlight(ids, fit = true) {
+  hl.clearLayers(); const pts = [];
+  for (const i of ids) { const r = BY[i]; if (!r) continue; hl.addLayer(marker(r, true)); pts.push(LL(r.x, r.y)); }
+  if (fit && pts.length) { if (pts.length === 1) map.setView(pts[0], Math.max(map.getZoom(), 4)); else map.fitBounds(L.latLngBounds(pts).pad(.25), { paddingBottomRight: [innerWidth < 900 ? 0 : 440, innerWidth < 900 ? innerHeight * .45 : 0], maxZoom: 5 }); }
+}
+
+/* ---------- painel ---------- */
+function tab(v) { $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === v)); $$('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v)); if ($('#dock').classList.contains('min')) $('#dock').className = 'half'; }
+$('#tabs').onclick = e => { const b = e.target.closest('button'); if (b) tab(b.dataset.v); };
+$('#grab').onclick = () => { const d = $('#dock'); d.className = d.classList.contains('min') ? 'half' : d.classList.contains('half') ? 'full' : 'min'; };
+$('#bFil').onclick = () => tab('fil');
+function addMsg(cls, text) { const d = document.createElement('div'); d.className = 'm ' + cls; d.textContent = text; $('#thread').appendChild(d); d.scrollIntoView({ block: 'end' }); return d; }
+const note = t => addMsg('s', t);
+const kname = k => (KINDS[k] || {}).pt || k;
+function rowHTML(r, sub) {
+  return `<div class="row" data-id="${esc(r.i)}">${r.s ? `<img class="thumb" data-shot="${esc(r.i)}" alt="">` : `<span class="dot" style="background:${esc(col(r.k))}"></span>`}<div class="t"><b>${esc(r.n)}</b><small>${esc(sub || (kname(r.k) + (r.r ? ' · ' + r.r : r.a ? ' · ' + r.a : '') + (r.c ? ' · código ' + r.c : '')))}</small></div><button class="chk${S.done[r.i] ? ' on' : ''}" data-done="${esc(r.i)}" aria-label="Marcar como feito">${S.done[r.i] ? '✓' : ''}</button></div>`;
+}
+function hydrate(el) { el.querySelectorAll('img[data-shot]').forEach(img => { const r = BY[img.dataset.shot]; if (r) setImg(img, r); }); }
+document.addEventListener('click', e => {
+  const d = e.target.closest('[data-done]'); if (d) { toggleDone(d.dataset.done); return; }
+  const c = e.target.closest('[data-open]'); if (c) { openItem(c.dataset.open); return; }
+  const r = e.target.closest('.row[data-id]'); if (r && !e.target.closest('button,a')) openItem(r.dataset.id);
+});
+function toggleDone(id) {
+  if (S.done[id]) delete S.done[id]; else S.done[id] = Date.now(); save();
+  $$(`[data-done="${CSS.escape(id)}"]`).forEach(b => { b.classList.toggle('on', !!S.done[id]); b.textContent = b.classList.contains('btn') ? (S.done[id] ? 'Feito ✓' : 'Marcar como feito') : (S.done[id] ? '✓' : ''); });
+  drawAll(); if (hlIds.size) highlight([...hlIds], false); renderProg();
+}
+function showResults(title, ids, opts = {}) {
+  ids = ids.filter(i => BY[i]); hlIds = new Set(ids); highlight(ids, opts.fit !== false);
+  $('#resT').textContent = title + ` (${ids.length})`;
+  $('#resB').innerHTML = ids.length ? `<button class="btn s" id="rOnly">Mostrar só estes no mapa</button><button class="btn s" id="rSave">Salvar como filtro</button><button class="btn s" id="rClr">Limpar destaque</button>` : '';
+  $('#resL').innerHTML = ids.slice(0, 300).map(i => rowHTML(BY[i])).join('') + (ids.length > 300 ? `<p class="mute">Mostrando 300 de ${ids.length}; todos estão no mapa.</p>` : '') || '<p class="mute">Nada encontrado na base.</p>';
+  hydrate($('#resL'));
+  if (ids.length) {
+    $('#rOnly').onclick = () => { F.ids = new Set(ids); F.label = title; drawAll(); note('Mapa mostrando só: ' + title + '. Para voltar, toque em "Todos" nos filtros.'); };
+    $('#rSave').onclick = () => saveFilter(title, { ids });
+    $('#rClr').onclick = () => { hl.clearLayers(); hlIds = new Set(); };
+  }
+  if (!opts.stay) tab('res');
+}
+
+/* ---------- ficha ---------- */
+function openItem(id) {
+  const r = BY[id]; if (!r) return; tab('item'); highlight([id]); hlIds = new Set([id]);
+  const src = { gtadb: 'GTADB.org', safecode: 'gta6safecode.com', 'ogm-place': 'Open GTA 6 Map (lugares)', ogm: 'Open GTA 6 Map' }[r.src] || r.src;
+  const rows = [['Tipo', r.t || kname(r.k)], ['Categoria', kname(r.k)], ['Distrito', r.r], ['Área', r.a], ['Endereço real', r.ra], ['Serviço', r.sv], ['Onde fica', r.w], ['Dica', r.cl], ['Situação', r.st === 'verified' ? 'código verificado' : r.st], ['Edição', r.u ? 'Só Ultimate Edition (você tem)' : ''], ['Posição', r.apx ? 'aproximada' : ''], ['Fonte', src + (r.gt && r.src !== 'gtadb' ? ' + GTADB' : '')]].filter(x => x[1]);
+  const links = [...(r.url || []), r.sfu].filter(u => u && /^https:\/\//.test(u));
+  $('#itemB').innerHTML = `${r.s ? '<img id="iImg" alt="Foto do local">' : ''}
+  <h2 style="margin-top:10px">${esc(r.n)}</h2>${r.ne ? `<p class="mute">${esc(r.ne)}</p>` : ''}
+  ${r.c ? `<p class="code">${esc(r.c)}</p>` : ''}${r.d ? `<p>${esc(r.d)}</p>` : ''}
+  ${r.de ? `<details><summary class="mute">Texto original (inglês)</summary><p class="mute">${esc(r.de)}</p></details>` : ''}
+  ${r.unc ? '<p class="mute">O GTADB marca este lugar como não confirmado.</p>' : ''}
+  <dl class="kv">${rows.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}</dl>
+  ${r.g ? `<div>${r.g.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}
+  ${links.length ? `<div class="src">${links.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a>`).join('')}</div>` : ''}
+  <div class="btns"><button class="btn p" data-done="${esc(r.i)}">${S.done[r.i] ? 'Feito ✓' : 'Marcar como feito'}</button><button class="btn" id="iNear">O que tem perto</button><button class="btn" id="iAsk">Perguntar à IA</button></div>`;
+  if (r.s) setImg($('#iImg'), r);
+  $('#iNear').onclick = () => showResults('Perto de ' + r.n, nearby(r.x, r.y, 8, null, 40).map(x => x.id));
+  $('#iAsk').onclick = () => { tab('chat'); $('#msg').value = `Sobre "${r.n}" (${r.i}): `; $('#msg').focus(); };
+}
+
+/* ---------- busca manual ---------- */
+function textSearch(q, lim = 2000) {
+  const w = nrm(q).split(/\s+/).filter(Boolean); if (!w.length) return [];
+  const out = [];
+  for (const r of DB) {
+    const h = r._h || (r._h = nrm([r.n, r.ne, r.t, kname(r.k), (KINDS[r.k] || {}).en, r.r, r.a, r.c, (r.g || []).join(' '), r.d, r.de, r.w].join(' ')));
+    if (w.every(x => h.includes(x))) { const nm = nrm(r.n + ' ' + (r.ne || '')); out.push([r, w.every(x => nm.includes(x)) ? 0 : 1]); }
+  }
+  out.sort((a, b) => a[1] - b[1]); return out.slice(0, lim).map(x => x[0]);
+}
+let qT;
+$('#q').addEventListener('input', () => { clearTimeout(qT); qT = setTimeout(() => { const q = $('#q').value.trim(); if (q.length >= 2) showResults('Busca: ' + q, textSearch(q).map(r => r.i)); }, 350); });
+$('#q').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const q = $('#q').value.trim(); if (q) showResults('Busca: ' + q, textSearch(q).map(r => r.i)); $('#q').blur(); } });
+
+/* ---------- filtros ---------- */
+function renderKinds() {
+  const cnt = {}; for (const id in S.done) { const r = BY[id]; if (r) cnt[r.k] = (cnt[r.k] || 0) + 1; }
+  const groups = [...new Set(Object.values(KINDS).map(v => v.g))];
+  $('#kinds').innerHTML = groups.map(g => {
+    const ks = Object.entries(KINDS).filter(([, v]) => v.g === g).sort((a, b) => a[1].pt.localeCompare(b[1].pt));
+    return `<details class="grp" open><summary>${esc(g)}</summary>${ks.map(([k, v]) => `<label class="kd"><input type="checkbox" data-k="${esc(k)}" ${F.kinds.has(k) ? 'checked' : ''}><span class="dot" style="background:${esc(v.c)}"></span><span class="t">${esc(v.pt)}</span><span class="mute">${cnt[k] || 0}/${v.n}</span></label>`).join('')}</details>`;
+  }).join('');
+}
+$('#kinds').addEventListener('change', e => { const k = e.target.dataset.k; if (!k) return; e.target.checked ? F.kinds.add(k) : F.kinds.delete(k); F.ids = null; drawAll(); });
+$('#fAll').onclick = () => { F.kinds = new Set(Object.keys(KINDS)); F.ids = null; renderKinds(); drawAll(); };
+$('#fNone').onclick = () => { F.kinds = new Set(); F.ids = null; renderKinds(); drawAll(); };
+$('#fDist').onchange = e => { F.dist = e.target.value; F.ids = null; drawAll(); };
+for (const [id, k] of [['#fNot', 'notdone'], ['#fPho', 'photo'], ['#fUlt', 'ult']]) $(id).onchange = e => { F[k] = e.target.checked; F.ids = null; drawAll(); };
+function saveFilter(name, f) {
+  const box = document.createElement('div'); box.className = 'm s'; box.innerHTML = `Nome do filtro:<input class="in" value="${esc(name)}" style="margin:6px 0"><button class="btn s p">Salvar</button>`;
+  tab('chat'); $('#thread').appendChild(box); box.querySelector('input').focus();
+  box.querySelector('button').onclick = () => {
+    const nm = box.querySelector('input').value.trim() || name;
+    S.saved.push({ id: 'f' + Date.now(), name: nm, f: f.ids ? { ids: [...f.ids] } : { kinds: [...F.kinds], dist: F.dist, notdone: F.notdone, photo: F.photo, ult: F.ult } });
+    save(); renderSaved(); box.textContent = 'Filtro "' + nm + '" salvo em Filtros → Meus filtros.';
+  };
+}
+$('#fSave').onclick = () => saveFilter(F.ids ? F.label : 'Meu filtro', F.ids ? { ids: F.ids } : {});
+function renderSaved() {
+  $('#savedL').innerHTML = S.saved.length ? S.saved.map(s => `<div class="row"><div class="t"><b>${esc(s.name)}</b><small>${s.f.ids ? s.f.ids.length + ' pontos' : (s.f.kinds || []).length + ' categorias' + (s.f.dist ? ' · ' + esc(s.f.dist) : '')}</small></div><button class="btn s" data-use="${esc(s.id)}">Usar</button><button class="btn s" data-del="${esc(s.id)}">Apagar</button></div>`).join('') : 'Nenhum ainda.';
+}
+$('#savedL').addEventListener('click', e => {
+  const u = e.target.closest('[data-use]'), d = e.target.closest('[data-del]');
+  if (d) { S.saved = S.saved.filter(s => s.id !== d.dataset.del); save(); renderSaved(); return; }
+  if (!u) return; const s = S.saved.find(x => x.id === u.dataset.use); if (!s) return;
+  if (s.f.ids) { F.ids = new Set(s.f.ids); F.label = s.name; drawAll(); showResults(s.name, s.f.ids, { stay: true }); }
+  else { F.ids = null; F.kinds = new Set(s.f.kinds); F.dist = s.f.dist || ''; F.notdone = !!s.f.notdone; F.photo = !!s.f.photo; F.ult = !!s.f.ult; syncFilterUI(); }
+});
+function syncFilterUI() { $('#fDist').value = F.dist; $('#fNot').checked = F.notdone; $('#fPho').checked = F.photo; $('#fUlt').checked = F.ult; renderKinds(); drawAll(); }
+function applyFilter(f) {
+  if (!f) return; const ks = (f.categorias || []).filter(k => KINDS[k]);
+  if (ks.length) F.kinds = new Set(ks);
+  F.dist = DISTN.includes(f.distrito) ? f.distrito : ''; F.notdone = !!f.nao_feitos; F.ult = !!f.ultimate; F.photo = !!f.com_foto; F.ids = null; syncFilterUI();
+}
+
+/* ---------- roteiro ---------- */
+function ytLink(s) { if (!s || !s.video || !/^https:\/\/(www\.)?(youtube\.com|youtu\.be)\//.test(s.video)) return ''; let u = s.video; const t = String(s.minuto || '').match(/^(\d+):(\d{2})(?::(\d{2}))?$/); if (t) { const sec = t[3] ? (+t[1]) * 3600 + (+t[2]) * 60 + (+t[3]) : (+t[1]) * 60 + (+t[2]); u += (u.includes('?') ? '&' : '?') + 't=' + sec; } return `<a href="${esc(u)}" target="_blank" rel="noopener" class="vid">▶ ver no vídeo${s.minuto ? ' (' + esc(s.minuto) + ')' : ''}</a>`; }
+function renderRoute(title) {
+  routeL.clearLayers();
+  if (!route.length) { $('#rotL').innerHTML = '<p class="mute">Sem roteiro ativo. Peça um à IA, por exemplo: "monta um roteiro pros cofres de Port Gellhorn".</p><h3>Roteiros salvos</h3><div id="rtSaved"></div>'; renderRouteSaved(); return; }
+  const pts = route.map(s => BY[s.id]).filter(Boolean).map(r => LL(r.x, r.y));
+  if (pts.length > 1) routeL.addLayer(L.polyline(pts, { color: '#ff2e88', weight: 3, dashArray: '6 6' }));
+  route.forEach((s, n) => { const r = BY[s.id]; if (r) routeL.addLayer(L.marker(LL(r.x, r.y), { icon: L.divIcon({ className: '', html: `<div class="num">${n + 1}</div>`, iconSize: [28, 28] }) }).on('click', () => openItem(r.i))); });
+  if (pts.length) map.fitBounds(L.latLngBounds(pts).pad(.25), { maxZoom: 5 });
+  $('#rotL').innerHTML = `<p class="mute">${esc(title || '')}</p>` + route.map((s, n) => { const r = BY[s.id]; if (!r) return ''; return `<div class="row" data-id="${esc(r.i)}"><span class="numL">${n + 1}</span>${r.s ? `<img class="thumb" data-shot="${esc(r.i)}" alt="">` : ''}<div class="t"><b>${esc(r.n)}</b><small>${esc(s.fazer || '')}</small>${ytLink(s)}</div><button class="chk${S.done[r.i] ? ' on' : ''}" data-done="${esc(r.i)}" aria-label="Feito">${S.done[r.i] ? '✓' : ''}</button></div>`; }).join('') +
+    `<div class="btns"><button class="btn s" id="rtOpt">Reordenar pelo caminho mais curto</button><button class="btn s p" id="rtSave">Salvar roteiro</button><button class="btn s" id="rtClr">Limpar</button></div><h3>Roteiros salvos</h3><div id="rtSaved"></div>`;
+  hydrate($('#rotL'));
+  $('#rtOpt').onclick = () => { const rs = route.filter(s => BY[s.id]); let cur = S.here || BY[rs[0].id]; const out = [], left = [...rs]; while (left.length) { let bi = 0, bd = 1e9; left.forEach((s, i) => { const r = BY[s.id], d = Math.hypot(r.x - cur.x, r.y - cur.y); if (d < bd) { bd = d; bi = i; } }); const s = left.splice(bi, 1)[0]; out.push(s); cur = BY[s.id]; } route = out; renderRoute(title + ' (reordenado pela distância)'); };
+  $('#rtSave').onclick = () => { S.routes.push({ id: 'r' + Date.now(), name: title || 'Roteiro', steps: route }); save(); renderRouteSaved(); note('Roteiro salvo.'); };
+  $('#rtClr').onclick = () => { route = []; renderRoute(); };
+  renderRouteSaved();
+}
+function renderRouteSaved() {
+  const el = $('#rtSaved'); if (!el) return;
+  el.innerHTML = S.routes.map(r => `<div class="row"><div class="t"><b>${esc(r.name)}</b><small>${r.steps.length} paradas</small></div><button class="btn s" data-rt="${esc(r.id)}">Abrir</button><button class="btn s" data-rtd="${esc(r.id)}">Apagar</button></div>`).join('') || '<p class="mute">Nenhum.</p>';
+  el.onclick = e => { const o = e.target.closest('[data-rt]'), d = e.target.closest('[data-rtd]'); if (o) { const r = S.routes.find(x => x.id === o.dataset.rt); route = r.steps; renderRoute(r.name); } if (d) { S.routes = S.routes.filter(x => x.id !== d.dataset.rtd); save(); renderRouteSaved(); } };
+}
+
+/* ---------- ferramentas da IA ---------- */
+function brief(r) { const o = { id: r.i, nome: r.n, tipo: r.t || kname(r.k), categoria: r.k }; if (r.r) o.distrito = r.r; if (r.a) o.area = r.a; if (r.d) o.desc = r.d.slice(0, 200); if (r.c) o.codigo = r.c; if (r.w) o.onde = r.w.slice(0, 180); if (r.g) o.etiquetas = r.g.slice(0, 6); if (r.u) o.ultimate = true; if (S.done[r.i]) o.feito = true; if (r.unc) o.nao_confirmado = true; return o; }
+function nearby(x, y, raio, cats, lim) { const out = []; for (const r of DB) { if (cats && cats.length && !cats.includes(r.k)) continue; const d = Math.hypot(r.x - x, r.y - y); if (d <= raio) out.push([r, d]); } out.sort((a, b) => a[1] - b[1]); return out.slice(0, lim || 50).map(([r, d]) => Object.assign(brief(r), { distancia: +d.toFixed(1) })); }
+function guideSearch(t) {
+  const w = nrm(t).split(/\s+/).filter(x => x.length > 2);
+  const SA = GUIDE.fontes_all || {};
+  const caps = (GUIDE.caps || []).map(c => ({ capitulo: c.n, nome: c.nome, ponto_sem_volta: c.psv, missoes: c.missoes.map((m, i) => m.nome + (m.nota ? ' — ' + m.nota : '') + (S.mis[c.n + ':' + i] ? ' [feita]' : '')) }));
+  const per = (GUIDE.perd || []).map((p, i) => ({ capitulo: p.cap === 0 ? 'Prólogo' : p.cap, nome: p.nome, como: p.como, divergencia: p.div, feito: !!S.per[i], fontes: p.fontes.map(f => SA[f]).filter(Boolean) }));
+  const scP = o => { const h = nrm(JSON.stringify(o)); return w.filter(x => h.includes(x)).length; };
+  const perHit = per.map(p => [p, scP(p)]).filter(x => x[1]).sort((a, b) => b[1] - a[1]).slice(0, 12).map(x => x[0]);
+  const sc = o => { const h = nrm(JSON.stringify(o)); return w.filter(x => h.includes(x)).length; };
+  const it = GUIDE.I.map(i => [i, sc(i)]).filter(x => x[1]).sort((a, b) => b[1] - a[1]).slice(0, 6).map(x => x[0]);
+  return { aviso: 'Guia curado com fontes: missões de todos os capítulos, perdíveis e detalhes extras do Capítulo 1.', progresso_do_jogador: progressInfo(), capitulos: caps, perdiveis_relacionados: perHit.length ? perHit : per, fontes_gerais: Object.values(SA), detalhes_capitulo1: it.map(i => ({ nome: i.n, missao: i.mis, local: i.loc, quando: i.quando, passos: i.passos, se_perder: i.se, recompensa: i.rew, divergencia: i.div, confianca: i.conf, fontes: (i.fontes || []).map(f => GUIDE.S[f]).filter(Boolean) })) };
+}
+function progressInfo() {
+  for (const c of GUIDE.caps || []) { const i = c.missoes.findIndex((m, j) => !S.mis[c.n + ':' + j]); if (i >= 0) return `Capítulo ${c.n} (${c.nome}); próxima missão: ${c.missoes[i].nome}`; }
+  return Object.keys(S.mis).length ? 'história concluída' : 'não informado';
+}
+const TOOLS = {
+  buscar(a) { let rs = a.texto ? textSearch(a.texto, 5000) : DB; if (a.categorias && a.categorias.length) rs = rs.filter(r => a.categorias.includes(r.k)); if (a.distrito) rs = rs.filter(r => r.r === a.distrito); if (a.etiqueta) rs = rs.filter(r => (r.g || []).some(t => nrm(t).includes(nrm(a.etiqueta)))); if (a.ultimate) rs = rs.filter(r => r.u); if (a.nao_feitos) rs = rs.filter(r => !S.done[r.i]); if (a.com_codigo) rs = rs.filter(r => r.c); const lim = Math.min(a.limite || 40, 100); return { total: rs.length, itens: rs.slice(0, lim).map(brief), todos_ids: rs.length <= 300 ? rs.map(r => r.i) : 'são muitos; refine a busca' }; },
+  perto_de(a) { const c = a.id === 'aqui' ? S.here : BY[a.id]; if (!c) return { erro: a.id === 'aqui' ? 'O jogador ainda não marcou a posição no mapa.' : 'id não existe' }; return nearby(c.x, c.y, a.raio || 12, a.categorias, a.limite || 25).filter(x => x.id !== a.id); },
+  detalhes(a) { return (a.ids || []).slice(0, 20).map(i => { const r = BY[i]; if (!r) return { id: i, erro: 'não existe' }; return Object.assign(brief(r), { desc: r.d, desc_en: r.de, dica: r.cl, endereco_real: r.ra }); }); },
+  guia_capitulo1(a) { return guideSearch(a.texto || ''); },
+  async pesquisar_web(a) {
+    const j = await gem({ contents: [{ role: 'user', parts: [{ text: 'Pesquise na web sobre o jogo Grand Theft Auto VI (lançado em 19/11/2026, mapa de Leonida): ' + a.consulta + '\nResponda em português com fatos concretos (nomes, códigos, horários, valores, passos, missões), usando só o que as fontes dizem. Se houver vídeo do YouTube com o passo a passo, diga o link. Aponte divergências entre fontes. Se não achar, diga que não achou. Não use GTA V.' }] }], tools: [{ google_search: {} }] });
+    const ch = ((j.candidates || [])[0]?.groundingMetadata?.groundingChunks || []).map(c => c.web).filter(Boolean);
+    return { texto: textOf(j), fontes: ch.map(w => ({ titulo: w.title, url: w.uri })) };
+  },
+  async assistir_video(a) {
+    if (!/^https:\/\/(www\.)?(youtube\.com|youtu\.be)\//.test(a.url || '')) return { erro: 'só links do YouTube' };
+    const j = await gem({ contents: [{ role: 'user', parts: [{ fileData: { fileUri: a.url } }, { text: (a.pergunta || 'Resuma o vídeo') + '\nResponda em português, com o minuto (mm:ss) de cada coisa. Diga só o que o vídeo mostra ou fala. Se aparecer o mapa do jogo, descreva o lugar mostrado.' }] }] });
+    return { texto: textOf(j), video: a.url };
+  }
+};
+const DECL = () => [
+  { name: 'buscar', description: 'Busca na base do mapa de Leonida (16 mil pontos). Combine texto livre (português ou inglês) com filtros. Devolve total, itens e todos_ids (se forem até 300).', parameters: { type: 'object', properties: { texto: { type: 'string' }, categorias: { type: 'array', items: { type: 'string' } }, distrito: { type: 'string', enum: DISTN }, etiqueta: { type: 'string', description: 'etiqueta do GTADB: Loja de armas, Loja de penhores, Academia, Esconderijo, Bar, Restaurante, Hotel, Com interior…' }, ultimate: { type: 'boolean' }, nao_feitos: { type: 'boolean' }, com_codigo: { type: 'boolean' }, limite: { type: 'integer' } } } },
+  { name: 'perto_de', description: 'Pontos perto de um item (id) ou da posição do jogador (id="aqui"), do mais perto ao mais longe. Raio em unidades do mapa (10 ≈ alguns quarteirões).', parameters: { type: 'object', properties: { id: { type: 'string' }, raio: { type: 'number' }, categorias: { type: 'array', items: { type: 'string' } }, limite: { type: 'integer' } }, required: ['id'] } },
+  { name: 'detalhes', description: 'Ficha completa de até 20 itens do mapa por id.', parameters: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string' } } }, required: ['ids'] } },
+  { name: 'guia_capitulo1', description: 'Guia curado, com fontes, de TODOS os capítulos: lista das 91 missões em ordem, pontos sem volta, perdíveis de cada capítulo, e detalhes extras do Capítulo 1 (prazos, códigos). Consulte antes de pesquisar na web sobre missões, ordem ou perdíveis.', parameters: { type: 'object', properties: { texto: { type: 'string' } }, required: ['texto'] } },
+  { name: 'pesquisar_web', description: 'Pesquisa no Google (guias, wikis, fóruns, vídeos) o que NÃO está na base: como fazer missões, requisitos, prazos, recompensas, perdíveis. Devolve texto e fontes.', parameters: { type: 'object', properties: { consulta: { type: 'string' } }, required: ['consulta'] } },
+  { name: 'assistir_video', description: 'Assiste um vídeo público do YouTube pelo link e responde uma pergunta, com minutos. Use quando a pesquisa apontar um vídeo com a informação.', parameters: { type: 'object', properties: { url: { type: 'string' }, pergunta: { type: 'string' } }, required: ['url', 'pergunta'] } }
+];
+function sysPrompt() {
+  return `Você é a IA do app "LeonidaExplore", um mapa de GTA VI (lançado em 19/11/2026). Fale em português do Brasil, direto, como um amigo que manja do jogo.
+FOCO: você responde QUALQUER dúvida sobre GTA VI (missões, mecânicas, dinheiro, personagens, troféus, onde achar coisas, o que aparece numa foto) e sobre este app. Marque pontos no mapa só quando fizer sentido; muitas respostas são só texto. Se a pergunta for sobre outro assunto, recuse em uma frase gentil, sem usar ferramentas, com "nao_encontrado": true.
+REGRAS DE ACURÁCIA:
+- Só cite pontos, ids, nomes e códigos que vieram das ferramentas. Nunca invente.
+- Se não achar, diga claramente "não encontrei" e ponha "nao_encontrado": true.
+- Informação de web ou vídeo só vale se veio das ferramentas pesquisar_web ou assistir_video; ponha as fontes. Não use memória sobre GTA V nem rumores. Se as fontes divergem, diga.
+- Para ligar um tutorial ao mapa, procure o lugar citado na base (buscar, perto_de). Se não tiver certeza de qual ponto é, diga isso.
+CATEGORIAS (chave=nome (quantidade)): ${Object.entries(KINDS).map(([k, v]) => `${k}=${v.pt} (${v.n})`).join('; ')}
+DISTRITOS: ${DISTN.join(', ')}
+JOGADOR: tem a Ultimate Edition. Progresso na história: ${progressInfo()}. Itens feitos: ${Object.keys(S.done).length}. Posição marcada: ${S.here ? `sim (use perto_de com id="aqui")` : 'não'}.
+TRABALHO: use as ferramentas quantas vezes precisar. Para roteiros, ordene pela ordem do jogo se as fontes disserem; senão, por proximidade.
+SAÍDA FINAL: responda SOMENTE com JSON, sem texto fora dele:
+{"resposta":"texto para o jogador","titulo":"título curto","mostrar":["ids do mapa a destacar"],"roteiro":[{"id":"id do mapa","fazer":"o que fazer nesta parada","video":"link do YouTube se houver","minuto":"mm:ss se houver"}],"filtro":null ou {"categorias":["chaves"],"distrito":null,"nao_feitos":false,"ultimate":false,"com_foto":false},"nao_encontrado":false,"fontes":[{"titulo":"…","url":"https://…"}]}
+- "mostrar": todos os ids relevantes (use todos_ids). "roteiro": só se pedirem passo a passo, ordem, rota ou plano. "filtro": quando o pedido for uma categoria ampla.`;
+}
+
+/* ---------- Gemini ---------- */
+let modelTried = false;
+async function gem(body, tries = 0) {
+  const k = cfg.k; if (!k) throw Object.assign(new Error('Falta a chave do Gemini (aba Ajustes).'), { code: 'nokey' });
+  if (!cfg.model) await pickModel(true);
+  const r = await fetch(GEM + 'models/' + cfg.model + ':generateContent?key=' + encodeURIComponent(k), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (r.status === 429 || r.status === 503) {
+    let j = {}, msg = ''; try { j = await r.json(); msg = (j.error && j.error.message) || ''; } catch (e) { }
+    if (/limit: ?0\b/.test(msg) && !modelTried) { modelTried = true; localStorage.removeItem('lp-model'); await pickModel(true); return gem(body, tries); }
+    const daily = ((j.error && j.error.details) || []).some(d => (d.violations || []).some(v => /PerDay/i.test(v.quotaId || '')));
+    if ((daily && tries >= 1) || tries >= 5) throw Object.assign(new Error('O limite grátis do Gemini por hoje acabou para este modelo. Amanhã volta, ou troque o modelo em Ajustes. (Google: ' + msg.slice(0, 160) + ')'), { code: 'quota' });
+    let wait = 20; const d = ((j.error && j.error.details) || []).find(x => x.retryDelay); if (d) wait = parseFloat(d.retryDelay) + 1;
+    status('Muitas perguntas seguidas; esperando ' + Math.round(wait) + ' s o limite grátis…'); await sleep(wait * 1000); return gem(body, tries + 1);
+  }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((j.error && j.error.message) || ('erro ' + r.status));
+  return j;
+}
+const textOf = j => ((j.candidates || [])[0]?.content?.parts || []).filter(p => p.text && !p.thought).map(p => p.text).join('');
+async function pickModel(silent) {
+  const k = cfg.k; if (!k) throw new Error('Cole a chave primeiro.');
+  const r = await fetch(GEM + 'models?pageSize=200&key=' + encodeURIComponent(k)); const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error('O Google recusou a chave: ' + ((j.error && j.error.message) || r.status));
+  const ms = (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent') && /gemini/.test(m.name) && !/image|tts|audio|embedding|live|robotics|computer/.test(m.name)).map(m => m.name.replace('models/', ''));
+  const score = m => (/flash/.test(m) ? 0 : 10) + (/lite/.test(m) ? 3 : 0) + (/preview|exp/.test(m) ? 2 : 0) + (/latest/.test(m) ? 1 : 0);
+  const cand = ms.sort((a, b) => score(a) - score(b) || b.localeCompare(a));
+  const tried = [];
+  for (const m of cand.slice(0, 8)) {
+    if (!silent) status('Testando o modelo ' + m + '…');
+    const t = await fetch(GEM + 'models/' + m + ':generateContent?key=' + encodeURIComponent(k), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Responda só: ok' }] }] }) });
+    if (t.ok) { localStorage.setItem('lp-model', m); renderSettings(); return m; }
+    let mm = ''; try { mm = (await t.json()).error.message; } catch (e) { } tried.push(m + ': ' + mm.slice(0, 120));
+    await sleep(1200);
+  }
+  throw new Error('Nenhum modelo do Gemini respondeu no plano grátis. Detalhes: ' + tried.join(' | '));
+}
+function parse(t) { const a = t.indexOf('{'), b = t.lastIndexOf('}'); if (a < 0 || b < a) return null; try { return JSON.parse(t.slice(a, b + 1)); } catch (e) { return null; } }
+let stMsg = null; const status = t => { if (stMsg) stMsg.textContent = t; };
+async function agent(q, img) {
+  const ev = []; const first = img ? [{ inlineData: { mimeType: 'image/jpeg', data: img } }, { text: 'O jogador mandou esta imagem (foto da TV ou print do jogo). Use-a para responder: descreva só o que dá para ver, identifique o lugar ou objeto se possível e, se for um lugar, procure na base e marque no mapa. Se não der para identificar com segurança, diga isso.\nPERGUNTA: ' + q }] : [{ text: q }];
+  const contents = [...history.slice(-8), { role: 'user', parts: first }]; let final = '';
+  for (let step = 0; step < 10; step++) {
+    const j = await gem({ systemInstruction: { parts: [{ text: sysPrompt() }] }, contents, tools: [{ functionDeclarations: DECL() }], generationConfig: { temperature: 0.2 } });
+    const c = (j.candidates || [])[0]; if (!c || !c.content) { final = textOf(j); break; }
+    contents.push(c.content);
+    const fcs = (c.content.parts || []).filter(p => p.functionCall);
+    if (!fcs.length) { final = textOf(j); break; }
+    const resp = [];
+    for (const p of fcs) {
+      const { name, args } = p.functionCall; const a = args || {};
+      status({ buscar: 'Procurando na base' + (a.texto ? ': "' + a.texto + '"' : '') + '…', perto_de: 'Vendo o que tem por perto…', detalhes: 'Lendo as fichas…', guia_capitulo1: 'Consultando o guia do Capítulo 1…', pesquisar_web: 'Pesquisando no Google: "' + (a.consulta || '') + '"…', assistir_video: 'Assistindo o vídeo… (pode levar um tempinho)' }[name] || 'Trabalhando…');
+      let out; try { out = TOOLS[name] ? await TOOLS[name](a) : { erro: 'ferramenta desconhecida' }; } catch (e) { if (e.code) throw e; out = { erro: String(e.message || e) }; }
+      ev.push({ ferramenta: name, args: a, resultado: JSON.stringify(out).slice(0, 5000) });
+      resp.push({ functionResponse: { name, response: { result: out } } });
+    }
+    contents.push({ role: 'user', parts: resp });
+  }
+  return { texto: final, json: parse(final), ev };
+}
+async function verify(q, a, img) {
+  status('Conferindo a resposta contra as fontes…');
+  const j = await gem({ contents: [{ role: 'user', parts: [{ text: `Você é um conferente rigoroso. Abaixo: uma pergunta sobre GTA VI, a resposta de outra IA (JSON) e TUDO o que as ferramentas devolveram. Corrija a resposta:
+- remova de "mostrar" e "roteiro" qualquer id que não apareça nos resultados das ferramentas;
+- remova ou corrija frases sem apoio nos resultados; mantenha o que tem apoio;
+- se faltar item relevante que aparece nos resultados (ex.: todos_ids), inclua;
+- se nada apoiar a resposta, ponha "nao_encontrado": true e diga que não encontrou.
+- descrições do que aparece na imagem enviada pelo jogador (se houver) são permitidas; confira-as olhando a imagem.
+Responda SOMENTE com o JSON corrigido, no mesmo formato.
+PERGUNTA: ${q}
+RESPOSTA: ${a.texto}
+RESULTADOS: ${JSON.stringify(a.ev).slice(0, 60000)}` }, ...(img ? [{ inlineData: { mimeType: 'image/jpeg', data: img } }] : [])] }], generationConfig: { temperature: 0 } });
+  return parse(textOf(j));
+}
+let busy = false;
+async function ask(q, force, img) {
+  q = q.trim(); if (busy || (!q && !img)) return; if (!q) q = 'O que é isto e onde fica?';
+  tab('chat'); const um = addMsg('u', q); if (img) { const im = document.createElement('img'); im.src = 'data:image/jpeg;base64,' + img; im.className = 'upimg'; um.prepend(im); }
+  if (!cfg.k) { keyHelp(); return; }
+  const ck = 'qa:' + nrm(q).replace(/\s+/g, ' ');
+  if (!force && !img) { const c = await idb.get(ck); if (c && Date.now() - c.at < 7 * 864e5) { show(c.out, q, c.at); return; } }
+  busy = true; $('#send').disabled = true; stMsg = addMsg('s', 'Pensando…');
+  try {
+    const a = await agent(q, img);
+    let out = a.json;
+    if (out && cfg.check && (a.ev.length || img)) { const v = await verify(q, a, img); if (v) out = v; }
+    stMsg.remove(); stMsg = null;
+    if (!out) { addMsg('a', a.texto || 'Não consegui montar a resposta. Tente de novo.'); return; }
+    history.push({ role: 'user', parts: [{ text: q }] }, { role: 'model', parts: [{ text: (out.resposta || '') + ((out.mostrar || []).length ? '\n[ids mostrados: ' + out.mostrar.slice(0, 40).join(', ') + ']' : '') }] });
+    if (!img) await idb.set(ck, { at: Date.now(), out }); show(out, q);
+  } catch (e) {
+    if (stMsg) { stMsg.remove(); stMsg = null; }
+    if (e.code === 'nokey') keyHelp(); else addMsg('s', 'Deu erro: ' + (e.message || e) + (/fetch|network/i.test(e.message) ? ' — confira a internet.' : ''));
+  } finally { busy = false; $('#send').disabled = false; }
+}
+function show(out, q, cachedAt) {
+  const valid = a => (a || []).filter(i => BY[i]);
+  const showIds = valid(out.mostrar), rt = (out.roteiro || []).filter(s => BY[s.id]);
+  const d = addMsg('a', out.resposta || '');
+  if (showIds.length) { const c = document.createElement('div'); c.className = 'chips'; c.innerHTML = showIds.slice(0, 12).map(i => `<button class="chip" data-open="${esc(i)}">${esc(BY[i].n)}</button>`).join('') + (showIds.length > 12 ? `<button class="chip" data-all="1">+${showIds.length - 12} no mapa</button>` : ''); d.appendChild(c); c.addEventListener('click', e => { if (e.target.closest('[data-all]')) showResults(out.titulo || 'Resultado da IA', showIds); }); }
+  const src = (out.fontes || []).map(f => typeof f === 'string' ? { url: f, titulo: f } : f).filter(f => f && /^https?:\/\//.test(f.url || ''));
+  if (src.length) { const s = document.createElement('div'); s.className = 'src'; s.innerHTML = '<span class="mute">Fontes:</span>' + src.slice(0, 8).map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.titulo || x.url)}</a>`).join(''); d.appendChild(s); }
+  const bt = document.createElement('div'); bt.className = 'btns';
+  if (out.filtro) applyFilter(out.filtro);
+  if (showIds.length) { showResults(out.titulo || 'Resultado da IA', showIds, { stay: true }); const b = document.createElement('button'); b.className = 'btn s'; b.textContent = 'Ver lista (' + showIds.length + ')'; b.onclick = () => tab('res'); bt.appendChild(b); const b2 = document.createElement('button'); b2.className = 'btn s'; b2.textContent = 'Salvar como filtro'; b2.onclick = () => saveFilter(out.titulo || 'Filtro da IA', { ids: new Set(showIds) }); bt.appendChild(b2); }
+  if (rt.length) { route = rt; renderRoute(out.titulo || 'Roteiro da IA'); const b = document.createElement('button'); b.className = 'btn s p'; b.textContent = 'Abrir roteiro (' + rt.length + ' paradas)'; b.onclick = () => tab('rot'); bt.appendChild(b); }
+  if (cachedAt) { const b = document.createElement('button'); b.className = 'btn s'; b.textContent = 'Resposta guardada de ' + new Date(cachedAt).toLocaleDateString('pt-BR') + ' — perguntar de novo'; b.onclick = () => ask(q, true); bt.appendChild(b); }
+  if (bt.children.length) d.appendChild(bt);
+  const dropped = (out.mostrar || []).length - showIds.length; if (dropped > 0) note(dropped + ' ponto(s) citados pela IA não existem na base e foram ignorados.');
+}
+function keyHelp() {
+  const d = addMsg('s', ''); d.innerHTML = `<b>Falta a chave do Gemini.</b><br>1. Abra <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> e entre com sua conta Google.<br>2. Clique em "Create API key" e copie a chave.<br>3. Aqui no app, vá em <b>Ajustes</b>, cole a chave e clique em <b>Salvar e testar</b>.`;
+  const b = document.createElement('button'); b.className = 'btn s p'; b.textContent = 'Abrir Ajustes'; b.onclick = () => tab('aju'); d.appendChild(b);
+}
+let pendingImg = null;
+$('#ask').onsubmit = e => { e.preventDefault(); const q = $('#msg').value; $('#msg').value = ''; const im = pendingImg; pendingImg = null; $('#picPrev').hidden = true; ask(q, false, im); };
+$('#bPic').onclick = () => $('#pic').click();
+$('#pic').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    const bmp = await createImageBitmap(f); const sc = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * sc); c.height = Math.round(bmp.height * sc); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    pendingImg = c.toDataURL('image/jpeg', .85).split(',')[1];
+    $('#picPrev').hidden = false; $('#picImg').src = 'data:image/jpeg;base64,' + pendingImg; tab('chat'); $('#msg').placeholder = 'Pergunte sobre a foto (ou só toque em Enviar)'; $('#msg').focus();
+  } catch (err) { note('Não consegui abrir essa imagem.'); }
+};
+$('#picX').onclick = () => { pendingImg = null; $('#picPrev').hidden = true; $('#msg').placeholder = 'Pergunte à IA…'; };
+$('#msg').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#ask').requestSubmit(); } });
+const SUG = ['O que eu não posso perder antes do próximo ponto sem volta?', 'Onde ficam os cofres com código em Port Gellhorn?', 'Monta um roteiro pros flamingos de Vice City que eu ainda não peguei', 'O que tem perto de mim?', 'Qual a loja de armas mais perto do Vice Regal Hotel?', 'Como ganho dinheiro rápido no começo do jogo?'];
+$('#sug').innerHTML = SUG.map(s => `<button class="chip" data-sug>${esc(s)}</button>`).join('');
+$('#sug').onclick = e => { const b = e.target.closest('[data-sug]'); if (b) ask(b.textContent); };
+
+/* ---------- voz ---------- */
+(() => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition; if (!SR) return;
+  const m = $('#mic'); m.hidden = false; let rec = null;
+  m.onclick = () => {
+    if (rec) { rec.stop(); return; }
+    rec = new SR(); rec.lang = 'pt-BR'; rec.interimResults = true; const base = $('#msg').value ? $('#msg').value + ' ' : '';
+    rec.onresult = e => { $('#msg').value = base + [...e.results].map(r => r[0].transcript).join(''); };
+    rec.onend = () => { rec = null; m.classList.remove('on'); m.textContent = 'Falar'; };
+    rec.onerror = () => { };
+    m.classList.add('on'); m.textContent = 'Parar'; rec.start();
+  };
+})();
+
+/* ---------- guia de todos os capítulos ---------- */
+const ALERTS = [['Tourist Trap', [0, 1]], ['Checking Out', [2]], ['The Cartel Heist', [3]], ['Ocean Beach', [3]], ['VCIA Takedown', [4]], ['Sunset', [4]], ['Protective Custody', [5]]];
+function nextMission() { for (const c of GUIDE.caps) { const i = c.missoes.findIndex((m, j) => !S.mis[c.n + ':' + j]); if (i >= 0) return { c, i, m: c.missoes[i] }; } return null; }
+function pendingPer(caps) { return (GUIDE.perd || []).map((p, i) => [p, i]).filter(([p, i]) => caps.includes(p.cap) && !S.per[i]); }
+function alertInfo() {
+  const nx = nextMission(); if (!nx || !Object.keys(S.mis).length) return null;
+  const a = ALERTS.find(x => x[0] === nx.m.nome); if (!a) return null;
+  return { missao: nx.m.nome, cap: nx.c.n, falta: pendingPer(a[1]) };
+}
+function renderAlert(toChat) {
+  const al = alertInfo(); const el = $('#guiAlert');
+  if (!al) { el.hidden = true; return; }
+  el.hidden = false;
+  el.innerHTML = `<b>⚠ Atenção: a próxima missão, ${esc(al.missao)}, é um PONTO SEM VOLTA.</b><p>${al.falta.length ? 'Ainda faltam ' + al.falta.length + ' perdíveis antes dela:' : 'Você marcou todos os perdíveis antes dela. Faça um save manual em outro espaço antes de começar.'}</p>${al.falta.length ? '<ul>' + al.falta.map(([p]) => `<li>${esc(p.nome)}</li>`).join('') + '</ul><p>Faça também um save manual em outro espaço antes de começar.</p>' : ''}`;
+  if (toChat) note('⚠ Próxima missão: ' + al.missao + ' — PONTO SEM VOLTA.' + (al.falta.length ? ' Faltam ' + al.falta.length + ' perdíveis (veja a aba Guia).' : ' Faça um save manual antes.'));
+}
+function renderGuide() {
+  if (!GUIDE.caps) return; const SA = GUIDE.fontes_all || {}; const nx = nextMission();
+  $('#guiProg').textContent = nx ? `Você está no Capítulo ${nx.c.n} (${nx.c.nome}). Próxima missão: ${nx.m.nome}.` : (Object.keys(S.mis).length ? 'História concluída!' : 'Marque as missões que já fez para o app saber onde você está e avisar antes dos pontos sem volta.');
+  $('#guiL').innerHTML = GUIDE.caps.map(c => {
+    const feitas = c.missoes.filter((m, j) => S.mis[c.n + ':' + j]).length;
+    const pers = (GUIDE.perd || []).map((p, i) => [p, i]).filter(([p]) => p.cap === c.n || (c.n === 1 && p.cap === 0));
+    return `<details class="grp" ${nx && nx.c.n === c.n ? 'open' : ''}><summary>Capítulo ${c.n} — ${esc(c.nome)} (${feitas}/${c.missoes.length})</summary>
+    <p class="psv"><b>Ponto sem volta:</b> ${esc(c.psv)}</p>
+    <h3>Perdíveis antes do ponto sem volta</h3>
+    ${pers.map(([p, i]) => `<div class="row"><div class="t"><b>${esc(p.nome)}</b><small>${esc(p.como)}</small>${p.div ? `<small class="divg">Divergência: ${esc(p.div)}</small>` : ''}<small>${p.fontes.map(f => SA[f]).filter(Boolean).map(s => `<a href="${esc(s.u)}" target="_blank" rel="noopener">${esc(s.t)}</a>`).join(' · ')}</small><button class="btn s" data-askp="${i}">Como faço? Marcar no mapa</button></div><button class="chk${S.per[i] ? ' on' : ''}" data-per="${i}" aria-label="Feito">${S.per[i] ? '✓' : ''}</button></div>`).join('')}
+    <h3>Missões</h3>
+    ${c.missoes.map((m, j) => `<div class="row"><span class="numL">${j + 1}</span><div class="t"><b>${esc(m.nome)}</b>${m.nota ? `<small>${esc(m.nota)}</small>` : ''}</div><button class="btn s" data-askm="${c.n}:${j}">Detonado</button><button class="chk${S.mis[c.n + ':' + j] ? ' on' : ''}" data-mis="${c.n}:${j}" aria-label="Feita">${S.mis[c.n + ':' + j] ? '✓' : ''}</button></div>`).join('')}
+    </details>`;
+  }).join('');
+  renderAlert(false);
+}
+$('#guiL').addEventListener('click', e => {
+  const m = e.target.closest('[data-mis]'), p = e.target.closest('[data-per]'), ap = e.target.closest('[data-askp]'), am = e.target.closest('[data-askm]');
+  if (m) { const k = m.dataset.mis; const on = !S.mis[k]; if (on) { const [cn, j] = k.split(':').map(Number); for (const c of GUIDE.caps) c.missoes.forEach((x, jj) => { if (c.n < cn || (c.n === cn && jj <= j)) S.mis[c.n + ':' + jj] = S.mis[c.n + ':' + jj] || Date.now(); }); } else delete S.mis[k]; save(); renderGuide(); renderAlert(true); }
+  if (p) { const i = p.dataset.per; if (S.per[i]) delete S.per[i]; else S.per[i] = Date.now(); save(); renderGuide(); }
+  if (ap) { const x = GUIDE.perd[+ap.dataset.askp]; ask(`Como faço "${x.nome}" (${x.cap === 0 ? 'Prólogo' : 'Capítulo ' + x.cap})? Explique o passo a passo e marque no mapa onde é, se der.`); }
+  if (am) { const [cn, j] = am.dataset.askm.split(':').map(Number); const c = GUIDE.caps.find(x => x.n === cn); ask(`Me dá o detonado da missão "${c.missoes[j].nome}" (Capítulo ${cn}): como começar, objetivos, dicas, o que não perder, e marque no mapa os lugares, se der.`); }
+});
+
+/* ---------- ajustes ---------- */
+function renderSettings() {
+  $('#kInfo').textContent = cfg.k ? 'Chave salva neste computador (termina em …' + cfg.k.slice(-4) + ').' : 'Nenhuma chave salva ainda.';
+  $('#mInfo').textContent = cfg.model ? 'Modelo em uso: ' + cfg.model : 'O modelo é escolhido sozinho ao testar a chave.';
+  $('#chk').checked = cfg.check;
+  $('#bInfo').textContent = BASEINFO.text || '';
+}
+$('#kSave').onclick = async () => {
+  const v = $('#kIn').value.trim(); if (v) localStorage.setItem('lp-key', v);
+  if (!cfg.k) { $('#kMsg').textContent = 'Cole a chave na caixa primeiro.'; return; }
+  $('#kMsg').textContent = 'Testando a chave e escolhendo um modelo grátis…'; localStorage.removeItem('lp-model');
+  try { const m = await pickModel(false); $('#kMsg').textContent = '✓ Tudo certo! Usando ' + m + '. Pode ir para a aba IA.'; $('#kIn').value = ''; renderSettings(); }
+  catch (e) { $('#kMsg').textContent = '✗ ' + e.message; }
+};
+$('#kDel').onclick = () => { localStorage.removeItem('lp-key'); localStorage.removeItem('lp-model'); renderSettings(); $('#kMsg').textContent = 'Chave apagada deste computador.'; };
+$('#chk').onchange = e => localStorage.setItem('lp-check', e.target.checked ? '1' : '0');
+$('#bUpd').onclick = async () => { $('#bInfo').textContent = 'Atualizando…'; const b = await loadBase(true); useBase(b); drawAll(); renderKinds(); renderProg(); };
+$('#bClrQA').onclick = async () => { try { indexedDB.deleteDatabase('leonida-pocket'); } catch (e) { } note('Respostas guardadas apagadas. A base será baixada de novo na próxima abertura.'); };
+function renderProg() {
+  const tot = {}, dn = {}; for (const r of DB) { if (r.k === 'gtadb') continue; const g = (KINDS[r.k] || {}).g; tot[g] = (tot[g] || 0) + 1; if (S.done[r.i]) dn[g] = (dn[g] || 0) + 1; }
+  $('#prog').innerHTML = Object.keys(tot).map(g => { const p = Math.round(100 * (dn[g] || 0) / tot[g]); return `<div style="margin:6px 0"><div style="display:flex;justify-content:space-between"><span>${esc(g)}</span><span>${dn[g] || 0}/${tot[g]}</span></div><div class="bar"><i style="width:${p}%"></i></div></div>`; }).join('');
+}
+$('#hereClr').onclick = () => { S.here = null; save(); setHere(); };
+$('#bkC').onclick = async () => { const t = JSON.stringify(S); try { await navigator.clipboard.writeText(t); note('Backup copiado. Cole num bloco de notas para guardar.'); } catch (e) { $('#bkT').style.display = 'block'; $('#bkT').value = t; $('#bkT').select(); } };
+$('#bkI').onclick = () => { const t = $('#bkT'); if (t.style.display !== 'block' || !t.value.trim()) { t.style.display = 'block'; t.value = ''; t.focus(); return; } try { const d = JSON.parse(t.value); Object.assign(S.done, d.done || {}); Object.assign(S.mis, d.mis || {}); Object.assign(S.per, d.per || {}); for (const k of ['saved', 'routes']) for (const x of d[k] || []) if (!S[k].some(y => y.id === x.id)) S[k].push(x); save(); drawAll(); renderSaved(); renderProg(); t.style.display = 'none'; note('Backup importado.'); } catch (e) { note('Esse texto não é um backup válido.'); } };
+
+/* ---------- início ---------- */
+function useBase(b) {
+  DB = b.recs; BY = {}; for (const r of DB) BY[r.i] = r; KINDS = b.kinds; if (b.dist) DIST = b.dist; DISTN = DIST.map(d => d.name);
+  fixNames(); countKinds();
+  const when = new Date(b.at).toLocaleString('pt-BR');
+  BASEINFO.text = (b.snapshot ? 'Base guardada no app (de ' + new Date(b.at).toLocaleDateString('pt-BR') + '), porque não deu para baixar a nova.' : b.stale ? 'Base de ' + when + ' (não deu para atualizar agora).' : 'Base atualizada em ' + when + '.') + ' ' + DB.length.toLocaleString('pt-BR') + ' pontos.';
+  if (!F.kinds.size) F.kinds = new Set(Object.keys(KINDS).filter(k => k !== 'gtadb'));
+  $('#fDist').innerHTML = '<option value="">Leonida inteira</option>' + DISTN.map(d => `<option>${esc(d)}</option>`).join('');
+  renderSettings();
+}
+(async () => {
+  try {
+    if (location.protocol === 'file:') { $('#lmsg').innerHTML = 'Abra o app pelo arquivo <b>ABRIR</b> da pasta, não pelo index.html.'; return; }
+    if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
+    [META, PACKS, GUIDE] = await Promise.all([getJSON('data/meta.json'), getJSON('data/packs.json'), getJSON('data/guide.json')]);
+    DIST = await getJSON('data/districts.json');
+    const b = await loadBase(false); useBase(b);
+    $('#cred').innerHTML = META.meta.sources.map(s => `<p><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a> — ${esc(s.credit)}</p>`).join('');
+    initMap(); drawAll(); renderKinds(); renderSaved(); renderProg(); setHere(); renderRoute(); renderGuide();
+    $('#load').remove();
+    if (!cfg.k) keyHelp(); renderAlert(true);
+  } catch (e) { $('#lmsg').textContent = 'Não consegui abrir: ' + (e.message || e); console.error(e); }
+})();
+}

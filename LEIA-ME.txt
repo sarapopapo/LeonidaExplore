@@ -1,0 +1,19 @@
+LEONIDAEXPLORE — COMO USAR
+
+1) Clique com o botão direito no arquivo .zip que você baixou e escolha "Extrair tudo".
+   Guarde a pasta num lugar fixo (por exemplo, Documentos). Não rode de dentro do .zip.
+
+2) Dentro da pasta, clique duas vezes em:
+   - Windows: "ABRIR Leonida Pocket (Windows).bat"
+   - Mac: "ABRIR Leonida Pocket (Mac).command"
+   Uma janela preta abre e o navegador abre sozinho no app.
+   Deixe a janela preta aberta enquanto usa o app. Para desligar, feche-a.
+
+3) Na primeira vez: aba "Ajustes" → cole a chave do Gemini → "Salvar e testar".
+   Pegue a chave em https://aistudio.google.com/apikey ("Create API key").
+
+Dicas:
+- Seu progresso fica salvo no navegador. Use sempre o mesmo navegador e sempre abra pelo arquivo ABRIR.
+- Toque e segure (ou clique com o botão direito) no mapa para marcar "estou aqui".
+- A base do mapa se atualiza sozinha uma vez por dia.
+- Se o Windows mostrar "O Windows protegeu o computador", clique em "Mais informações" e depois "Executar assim mesmo".
