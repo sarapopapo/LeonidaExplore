@@ -1,4 +1,4 @@
-# LeonidaExplore
+# Leonida Explorer
 
 Mapa interativo, guia de todas as missões e IA (Gemini) para GTA VI. Projeto de fã, não oficial.
 

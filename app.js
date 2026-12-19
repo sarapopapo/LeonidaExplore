@@ -1,10 +1,10 @@
-/* LeonidaExplore — mapa, guia e IA (Gemini) de GTA VI */
+/* Leonida Explorer — mapa, guia e IA (Gemini) de GTA VI */
 {
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 6;
+const APP_VER = 7;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const OGM = 'https://gta6.fbritoferreira.com/';
 const GTADB_URL = 'https://raw.githubusercontent.com/rolux/gtadb.org/main/map/data/6/landmarks.json';
@@ -368,7 +368,7 @@ const DECL = () => [
   { name: 'assistir_video', description: 'Assiste um vídeo público do YouTube pelo link e responde uma pergunta, com minutos. Use quando a pesquisa apontar um vídeo com a informação.', parameters: { type: 'object', properties: { url: { type: 'string' }, pergunta: { type: 'string' } }, required: ['url', 'pergunta'] } }
 ];
 function sysPrompt() {
-  return `Você é a IA do app "LeonidaExplore", um mapa de GTA VI (lançado em 19/11/2026). Fale em português do Brasil, direto, como um amigo que manja do jogo.
+  return `Você é a IA do app "Leonida Explorer", um mapa de GTA VI (lançado em 19/11/2026). Fale em português do Brasil, direto, como um amigo que manja do jogo.
 FOCO: você responde QUALQUER dúvida sobre GTA VI (missões, mecânicas, dinheiro, personagens, troféus, onde achar coisas, o que aparece numa foto) e sobre este app. Marque pontos no mapa só quando fizer sentido; muitas respostas são só texto. Se a pergunta for sobre outro assunto, recuse em uma frase gentil, sem usar ferramentas, com "nao_encontrado": true.
 REGRAS DE ACURÁCIA:
 - Só cite pontos, ids, nomes e códigos que vieram das ferramentas. Nunca invente.
