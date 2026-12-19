@@ -353,11 +353,20 @@ SAÍDA FINAL: responda SOMENTE com JSON, sem texto fora dele:
 }
 
 /* ---------- Gemini ---------- */
+async function gfetch(path, body) {
+  const k = cfg.k.trim(); const init = { method: body ? 'POST' : 'GET', headers: { 'x-goog-api-key': k } };
+  if (body) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(body); }
+  try { return await fetch(GEM + path, init); }
+  catch (e1) {
+    try { const i2 = { method: init.method }; if (body) { i2.headers = { 'Content-Type': 'text/plain' }; i2.body = init.body; } return await fetch(GEM + path + (path.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(k), i2); }
+    catch (e2) { throw Object.assign(new Error((navigator.onLine === false ? 'Sem internet no aparelho. ' : '') + 'O navegador não conseguiu falar com o Google (Failed to fetch). Toque em "Diagnóstico" nos Ajustes.'), { code: 'net' }); }
+  }
+}
 let modelTried = false;
 async function gem(body, tries = 0) {
   const k = cfg.k; if (!k) throw Object.assign(new Error('Falta a chave do Gemini (aba Ajustes).'), { code: 'nokey' });
   if (!cfg.model) await pickModel(true);
-  const r = await fetch(GEM + 'models/' + cfg.model + ':generateContent?key=' + encodeURIComponent(k), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const r = await gfetch('models/' + cfg.model + ':generateContent', body);
   if (r.status === 429 || r.status === 503) {
     let j = {}, msg = ''; try { j = await r.json(); msg = (j.error && j.error.message) || ''; } catch (e) { }
     if (/limit: ?0\b/.test(msg) && !modelTried) { modelTried = true; localStorage.removeItem('lp-model'); await pickModel(true); return gem(body, tries); }
@@ -373,7 +382,7 @@ async function gem(body, tries = 0) {
 const textOf = j => ((j.candidates || [])[0]?.content?.parts || []).filter(p => p.text && !p.thought).map(p => p.text).join('');
 async function pickModel(silent) {
   const k = cfg.k; if (!k) throw new Error('Cole a chave primeiro.');
-  const r = await fetch(GEM + 'models?pageSize=200&key=' + encodeURIComponent(k)); const j = await r.json().catch(() => ({}));
+  const r = await gfetch('models?pageSize=200'); const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error('O Google recusou a chave: ' + ((j.error && j.error.message) || r.status));
   const ms = (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent') && /gemini/.test(m.name) && !/image|tts|audio|embedding|live|robotics|computer/.test(m.name)).map(m => m.name.replace('models/', ''));
   const score = m => (/flash/.test(m) ? 0 : 10) + (/lite/.test(m) ? 3 : 0) + (/preview|exp/.test(m) ? 2 : 0) + (/latest/.test(m) ? 1 : 0);
@@ -381,7 +390,7 @@ async function pickModel(silent) {
   const tried = [];
   for (const m of cand.slice(0, 8)) {
     if (!silent) status('Testando o modelo ' + m + '…');
-    const t = await fetch(GEM + 'models/' + m + ':generateContent?key=' + encodeURIComponent(k), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Responda só: ok' }] }] }) });
+    const t = await gfetch('models/' + m + ':generateContent', { contents: [{ role: 'user', parts: [{ text: 'Responda só: ok' }] }] });
     if (t.ok) { localStorage.setItem('lp-model', m); renderSettings(); return m; }
     let mm = ''; try { mm = (await t.json()).error.message; } catch (e) { } tried.push(m + ': ' + mm.slice(0, 120));
     await sleep(1200);
@@ -550,6 +559,16 @@ $('#kSave').onclick = async () => {
   $('#kMsg').textContent = 'Testando a chave e escolhendo um modelo grátis…'; localStorage.removeItem('lp-model');
   try { const m = await pickModel(false); $('#kMsg').textContent = '✓ Tudo certo! Usando ' + m + '. Pode ir para a aba IA.'; $('#kIn').value = ''; renderSettings(); }
   catch (e) { $('#kMsg').textContent = '✗ ' + e.message; }
+};
+$('#kDiag').onclick = async () => {
+  const k = cfg.k.trim() || $('#kIn').value.trim(); const out = [];
+  out.push('Internet: ' + (navigator.onLine ? 'sim' : 'NÃO'));
+  out.push('Chave: ' + (k ? k.length + ' caracteres, começa com "' + k.slice(0, 4) + '"' : 'nenhuma'));
+  for (const [nome, fn] of [['com cabeçalho', () => fetch(GEM + 'models', { headers: { 'x-goog-api-key': k } })], ['com ?key=', () => fetch(GEM + 'models?key=' + encodeURIComponent(k))]]) {
+    try { const r = await fn(); let m = ''; try { const j = await r.json(); m = j.error ? j.error.message : (j.models || []).length + ' modelos'; } catch (e) { } out.push('Teste ' + nome + ': HTTP ' + r.status + ' — ' + m.slice(0, 140)); }
+    catch (e) { out.push('Teste ' + nome + ': falhou (' + (e.message || e) + ')'); }
+  }
+  $('#kMsg').textContent = out.join(' | ');
 };
 $('#kDel').onclick = () => { localStorage.removeItem('lp-key'); localStorage.removeItem('lp-model'); renderSettings(); $('#kMsg').textContent = 'Chave apagada deste computador.'; };
 $('#chk').onchange = e => localStorage.setItem('lp-check', e.target.checked ? '1' : '0');

@@ -149,7 +149,7 @@ select.in,input.in{width:100%;min-height:44px;border-radius:10px;border:1px soli
   <p class="mute" id="kInfo"></p>
   <p class="mute">Pegue a chave em <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:var(--teal)">aistudio.google.com/apikey</a> → "Create API key". Ela fica guardada só neste computador.</p>
   <input class="in" id="kIn" type="password" placeholder="Cole a chave aqui" autocomplete="off">
-  <div class="btns"><button class="btn p" id="kSave">Salvar e testar</button><button class="btn s" id="kDel">Apagar chave</button></div>
+  <div class="btns"><button class="btn p" id="kSave">Salvar e testar</button><button class="btn s" id="kDiag">Diagnóstico</button><button class="btn s" id="kDel">Apagar chave</button></div>
   <p id="kMsg" style="font-weight:600"></p>
   <p class="mute" id="mInfo"></p>
   <label class="sw"><input type="checkbox" id="chk"> Conferir cada resposta antes de mostrar (mais seguro, um pouco mais lento)</label>
@@ -164,7 +164,7 @@ select.in,input.in{width:100%;min-height:44px;border-radius:10px;border:1px soli
 </div>
 
 <script src="lib/leaflet.js"></script>
-<script src="app.js"></script>
+<script src="app.js?v=3"></script>
 <style>
 .here{width:22px;height:22px;border-radius:50%;background:var(--teal);border:3px solid #fff;box-shadow:0 0 0 6px #2ad1c955}
 .num{width:28px;height:28px;border-radius:50%;background:var(--pink);color:#fff;font:800 14px/28px 'Inter Tight',sans-serif;text-align:center;border:2px solid #fff}
