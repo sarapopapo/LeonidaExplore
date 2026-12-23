@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 18;
+const APP_VER = 19;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
 const cfg = { get k() { return localStorage.getItem('lp-key') || ''; } };
@@ -423,7 +423,7 @@ async function chooseModel(lite) {
   const pool = ms.filter(m => lite ? /lite/.test(m) : !/lite/.test(m));
   const pick = pool.sort((x, y) => y.localeCompare(x, undefined, { numeric: true }))[0];
   if (!pick) throw new Error(lite ? 'O Google não oferece um Flash-Lite para esta chave.' : 'O Google não oferece um Flash normal para esta chave.');
-  localStorage.setItem('lp-model', pick); return pick;
+  localStorage.setItem('lp-model', pick); localStorage.setItem('lp-models', JSON.stringify(ms.sort((x, y) => y.localeCompare(x, undefined, { numeric: true })))); return pick;
 }
 const textOf = j => ((j.candidates || [])[0]?.content?.parts || []).filter(p => p.text && !p.thought).map(p => p.text).join('');
 const sourcesOf = j => { const g = ((j.candidates || [])[0] || {}).groundingMetadata || {}; const seen = new Set(); return (g.groundingChunks || []).map(c => c.web).filter(w => w && w.uri && !seen.has(w.uri) && seen.add(w.uri)).map(w => ({ url: w.uri, title: w.title || w.uri })); };
@@ -565,7 +565,8 @@ async function ask(q, force, img, pointId, noWeb) {
       const d = addMsg('s', ''); d.innerHTML = (e.zero ? '<b>O plano grátis do Google não libera o ' + esc(e.model) + '.</b>' : '<b>O Google recusou por limite do plano grátis (' + esc(e.model) + ').</b> Se foi o limite por minuto, espere 1 minuto. Se foi o do dia, ele volta às 5h (horário de Brasília).') + '<br><span class="mute">Mensagem do Google: ' + esc(String(e.message).slice(0, 220)) + '</span>';
       if (e.zero && !/lite/.test(e.model)) { const b = document.createElement('button'); b.className = 'btn s'; b.style.marginTop = '8px'; b.textContent = 'Usar o Flash-Lite e perguntar de novo'; b.onclick = async () => { try { await chooseModel(true); renderSettings(); ask(q, true, img, pointId); } catch (er) { addMsg('s', er.message); } }; d.appendChild(b); }
     }
-    else if (e && e.code === 'busy') { const d = addMsg('s', e.message); const b = document.createElement('button'); b.className = 'btn s'; b.style.marginTop = '8px'; b.style.display = 'block'; b.textContent = 'Tentar de novo'; b.onclick = () => ask(q, true, img, pointId); d.appendChild(b); }
+    else if (e && e.code === 'busy') { const d = addMsg('s', e.message); const b = document.createElement('button'); b.className = 'btn s'; b.style.marginTop = '8px'; b.style.display = 'block'; b.textContent = 'Tentar de novo'; b.onclick = () => ask(q, true, img, pointId); d.appendChild(b);
+      if (!/lite/.test(localStorage.getItem('lp-model') || '')) { const b2 = document.createElement('button'); b2.className = 'btn s'; b2.style.marginTop = '8px'; b2.style.display = 'block'; b2.textContent = 'Usar o Flash-Lite (recomendado pelo Google) e perguntar de novo'; b2.onclick = async () => { try { await chooseModel(true); renderSettings(); ask(q, true, img, pointId); } catch (er) { addMsg('s', er.message); } }; d.appendChild(b2); } }
     else addMsg('s', 'Deu erro: ' + ((e && e.message) || e));
   } finally { busy = false; $('#send').disabled = false; }
 }
@@ -664,9 +665,13 @@ $('#guiL').addEventListener('click', e => {
 /* ---------- ajustes ---------- */
 function renderSettings() {
   $('#kInfo').textContent = cfg.k ? 'Chave salva neste aparelho (termina em …' + cfg.k.slice(-4) + ').' : 'Nenhuma chave salva ainda.';
-  const mi = $('#mInfo'); if (mi) mi.textContent = 'Modelo: ' + (localStorage.getItem('lp-model') || 'Flash normal mais novo (escolhido na 1ª pergunta)') + '. Uma chamada por pergunta, sem pesquisa na internet (o plano grátis do Google não libera).';
+  const mi = $('#mInfo'); if (mi) mi.textContent = 'Uma chamada por pergunta, sem pesquisa na internet (o plano grátis do Google não libera). Se um modelo vive sobrecarregado, escolha outro aqui.';
+  let ms = []; try { ms = JSON.parse(localStorage.getItem('lp-models') || '[]'); } catch (e) { }
+  const cur = localStorage.getItem('lp-model') || ''; if (cur && !ms.includes(cur)) ms.unshift(cur);
+  $('#mSel').innerHTML = ms.length ? ms.map(m => `<option ${m === cur ? 'selected' : ''}>${esc(m)}</option>`).join('') : '<option value="">Escolhido na 1ª pergunta</option>';
   $('#bInfo').textContent = BASEINFO.text || '';
 }
+$('#mSel').onchange = e => { if (e.target.value) { localStorage.setItem('lp-model', e.target.value); toast('Modelo: ' + e.target.value); } };
 $('#kSave').onclick = () => {
   const v = $('#kIn').value.trim(); if (!v) { $('#kMsg').textContent = 'Cole a chave na caixa primeiro.'; return; }
   localStorage.setItem('lp-key', v); localStorage.removeItem('lp-model'); $('#kIn').value = ''; renderSettings(); $('#kMsg').textContent = '✓ Chave salva. Pode ir para a aba IA e perguntar.';
