@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 17;
+const APP_VER = 18;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
 const cfg = { get k() { return localStorage.getItem('lp-key') || ''; } };
@@ -411,7 +411,7 @@ async function gem(body) {
   const msg = (j.error && j.error.message) || ('erro ' + r.status);
   if (r.status === 404) { localStorage.removeItem('lp-model'); throw new Error('O Google tirou o modelo ' + model + ' do ar. Pergunte de novo que o app escolhe o Flash atual.'); }
   if (r.status === 429) throw Object.assign(new Error(msg), { code: 'quota', zero: /limit: ?0\b/.test(msg), model });
-  if (r.status === 503) throw new Error('O Gemini está sobrecarregado agora. Tente de novo em alguns segundos.');
+  if (r.status === 503 || r.status === 500) throw Object.assign(new Error('O Google disse que o ' + model + ' está sobrecarregado agora (erro do lado deles, não da sua chave). Espere alguns segundos e tente de novo.'), { code: 'busy' });
   if ((r.status === 400 || r.status === 403) && /api key|api_key|permission/i.test(msg)) throw Object.assign(new Error('O Google recusou a chave. Confira em Ajustes.'), { code: 'nokey' });
   throw new Error('O Google respondeu ' + r.status + ': ' + msg.slice(0, 200));
 }
@@ -565,6 +565,7 @@ async function ask(q, force, img, pointId, noWeb) {
       const d = addMsg('s', ''); d.innerHTML = (e.zero ? '<b>O plano grátis do Google não libera o ' + esc(e.model) + '.</b>' : '<b>O Google recusou por limite do plano grátis (' + esc(e.model) + ').</b> Se foi o limite por minuto, espere 1 minuto. Se foi o do dia, ele volta às 5h (horário de Brasília).') + '<br><span class="mute">Mensagem do Google: ' + esc(String(e.message).slice(0, 220)) + '</span>';
       if (e.zero && !/lite/.test(e.model)) { const b = document.createElement('button'); b.className = 'btn s'; b.style.marginTop = '8px'; b.textContent = 'Usar o Flash-Lite e perguntar de novo'; b.onclick = async () => { try { await chooseModel(true); renderSettings(); ask(q, true, img, pointId); } catch (er) { addMsg('s', er.message); } }; d.appendChild(b); }
     }
+    else if (e && e.code === 'busy') { const d = addMsg('s', e.message); const b = document.createElement('button'); b.className = 'btn s'; b.style.marginTop = '8px'; b.style.display = 'block'; b.textContent = 'Tentar de novo'; b.onclick = () => ask(q, true, img, pointId); d.appendChild(b); }
     else addMsg('s', 'Deu erro: ' + ((e && e.message) || e));
   } finally { busy = false; $('#send').disabled = false; }
 }
