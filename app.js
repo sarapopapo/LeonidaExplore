@@ -4,14 +4,14 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 22;
+const APP_VER = 23;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
 const cfg = { get k() { return localStorage.getItem('lp-key') || ''; } };
 const OGM = 'https://gta6.fbritoferreira.com/';
 const GTADB_URL = 'https://raw.githubusercontent.com/rolux/gtadb.org/main/map/data/6/landmarks.json';
 
-let DB = [], BY = {}, META, KINDS, PACKS, GUIDE, DIST = [], DISTN = [], BASEINFO = {};
+let TAGS = null, DB = [], BY = {}, META, KINDS, PACKS, GUIDE, DIST = [], DISTN = [], BASEINFO = {};
 const S = { done: {}, saved: [], routes: [], here: null, mis: {}, per: {} };
 const F = { kinds: new Set(), dist: '', notdone: false, photo: false, ult: false, ids: null, label: '' };
 let map, layer, hl, routeL, hereM, renderer, route = [], history = [], hlIds = new Set();
@@ -377,7 +377,7 @@ function renderRouteSaved() {
 }
 
 /* ---------- ferramentas da IA ---------- */
-function brief(r) { const o = { id: r.i, nome: r.n, tipo: r.t || kname(r.k), categoria: r.k }; if (r.r) o.distrito = r.r; if (r.a) o.area = r.a; if (r.d) o.desc = r.d.slice(0, 200); if (r.c) o.codigo = r.c; if (r.w) o.onde = r.w.slice(0, 180); if (r.g) o.etiquetas = r.g.slice(0, 6); if (r.u) o.ultimate = true; if (S.done[r.i]) o.feito = true; if (r.unc) o.nao_confirmado = true; return o; }
+function brief(r) { const o = { id: r.i, nome: r.n, tipo: r.t || kname(r.k), categoria: r.k }; if (r.r) o.distrito = r.r; if (r.a) o.area = r.a; if (r.d) o.desc = r.d.slice(0, 420); if (r.c) o.codigo = r.c; if (r.w) o.onde = r.w.slice(0, 180); if (r.g) o.etiquetas = r.g.slice(0, 6); if (r.u) o.ultimate = true; if (S.done[r.i]) o.feito = true; if (r.unc) o.nao_confirmado = true; return o; }
 function nearby(x, y, raio, cats, lim) { const out = []; for (const r of DB) { if (cats && cats.length && !cats.includes(r.k)) continue; const d = Math.hypot(r.x - x, r.y - y); if (d <= raio) out.push([r, d]); } out.sort((a, b) => a[1] - b[1]); return out.slice(0, lim || 50).map(([r, d]) => Object.assign(brief(r), { distancia: +d.toFixed(1) })); }
 function guideSearch(t) {
   const w = nrm(t).split(/\s+/).filter(x => x.length > 2);
@@ -478,17 +478,18 @@ function retrieve(q) {
   const STOP = new Set(['onde', 'fica', 'ficam', 'como', 'qual', 'quais', 'que', 'tem', 'pra', 'para', 'com', 'dos', 'das', 'uma', 'um', 'meu', 'minha', 'mais', 'perto', 'quero', 'todos', 'todas', 'me', 'mostra', 'explica', 'sobre', 'isso', 'esse', 'essa', 'ponto', 'pontos', 'mapa', 'marca', 'marcar', 'marque', 'achar', 'acho', 'encontrar', 'jogo', 'the', 'and', 'what', 'where']);
   const qn = nrm(q).replace(/[^a-z0-9 -]/g, ' ');
   const words = qn.replace(/-/g, ' ').split(/\s+/).filter(x => x.length > 2 && !STOP.has(x)).map(stem);
-  const terms = new Set(words);
+  const terms = new Set(words), orig = new Set(words);
   for (const [k, v] of Object.entries(SYN)) if (qn.includes(k) || words.some(w => w.startsWith(k))) v.forEach(t => terms.add(t));
   const T = [...terms].filter(Boolean);
   if (!T.length) return [];
   const hay = r => r._h || (r._h = nrm([r.n, r.ne, r.t, kname(r.k), (KINDS[r.k] || {}).en, r.r, r.a, r.c, (r.g || []).join(' '), r.d, r.de, r.w].join(' ')));
   for (const t of T) if (!TERMN.has(t)) { let n = 0; for (const r of DB) if (hay(r).includes(t)) n++; TERMN.set(t, n); }
-  const wt = t => { const n = TERMN.get(t) || 0; return n > 400 ? .2 : n > 120 ? .6 : 1; };
+  const wt = t => { const n = TERMN.get(t) || 0; return (n > 400 ? .2 : n > 120 ? .6 : 1) * (orig.has(t) ? 1 : .6); };
   const sc = new Map();
   for (const r of DB) {
     const nm = nrm(r.n + ' ' + (r.ne || '')), h = hay(r);
-    let s = 0; for (const x of T) { if (nm.includes(x)) s += 3 * wt(x); else if (h.includes(x)) s += wt(x); }
+    const tg = r.g && r.g.length ? nrm(r.g.join(' ')) : '';
+    let s = 0; for (const x of T) { if (nm.includes(x)) s += 3 * wt(x); else if (h.includes(x)) s += wt(x); if (tg && tg.includes(x)) s += 2; }
     if (s >= .9) sc.set(r, s);
   }
   return [...sc.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([r]) => r);
@@ -536,12 +537,12 @@ async function ask(q, force, img, pointId) {
   q = q.trim(); if (busy || (!q && !img)) return; if (!q) q = 'O que é isto e onde fica?';
   tab('chat'); const um = addMsg('u', q); if (img) { const im = document.createElement('img'); im.src = 'data:image/jpeg;base64,' + img; im.className = 'upimg'; um.prepend(im); }
   if (!cfg.k) { keyHelp(); return; }
-  const ck = 'qb22:' + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
+  const ck = 'qb23:' + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
   if (!force && !img) { const c = await idb.get(ck); if (c && Date.now() - c.at < 7 * 864e5) { show(c.out, q, c.at); return; } }
   busy = true; $('#send').disabled = true; stMsg = addMsg('s', 'Respondendo com o mapa e o guia…');
   try {
     let prompt = buildPrompt(q, pointId) + (img ? '\nO jogador mandou uma imagem (foto da TV ou print): descreva só o que dá para ver e, se for um lugar, inclua em "lugares".' : '');
-    const conv = history.slice(-6).map(h => `${h.role === 'user' ? 'Jogador' : 'IA'}: ${h.text}`).join('\n');
+    const conv = history.filter(h => h.role === 'user').slice(-3).map(h => 'Jogador: ' + h.text).join('\n');
     if (conv) prompt = 'CONVERSA ANTERIOR:\n' + conv + '\n\n' + prompt;
     const parts = [{ text: prompt }]; if (img) parts.push({ inline_data: { mime_type: 'image/jpeg', data: img } });
     const body = { contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.3 } };
@@ -564,6 +565,7 @@ async function ask(q, force, img, pointId) {
     if ((!out.roteiro || !out.roteiro.length) && steps.length > 1) out.roteiro = steps;
     out.faltando = missing;
     out.fontes = (r.sources || []).filter(s => /^https?:\/\//.test(s.url)).map(s => ({ titulo: s.title || s.url, url: s.url }));
+    for (const id of out.mostrar || []) for (const u of (BY[id] && BY[id].fx) || []) if (!out.fontes.some(f => f.url === u)) out.fontes.push({ titulo: u.replace(/^https?:\/\/(www\.)?/, '').split('/')[0], url: u });
     out.soFiltro = true;
     history.push({ role: 'user', text: q }, { role: 'model', text: out.resposta || '' });
     if (!img) await idb.set(ck, { at: Date.now(), out }); show(out, q);
@@ -687,9 +689,14 @@ $('#bkC').onclick = async () => { const t = JSON.stringify(S); try { await navig
 $('#bkI').onclick = () => { const t = $('#bkT'); if (t.style.display !== 'block' || !t.value.trim()) { t.style.display = 'block'; t.value = ''; t.focus(); return; } try { const d = JSON.parse(t.value); Object.assign(S.done, d.done || {}); Object.assign(S.mis, d.mis || {}); Object.assign(S.per, d.per || {}); for (const k of ['saved', 'routes']) for (const x of d[k] || []) if (!S[k].some(y => y.id === x.id)) S[k].push(x); save(); drawAll(); renderSaved(); renderProg(); t.style.display = 'none'; note('Backup importado.'); } catch (e) { note('Esse texto não é um backup válido.'); } };
 
 /* ---------- início ---------- */
+/* informações extras pesquisadas (ex.: quais carros são à prova de balas), coladas nos pontos do mapa */
+function applyTags() {
+  if (!TAGS) return;
+  for (const t of TAGS.itens || []) for (const id of t.ids) { const r = BY[id]; if (!r) continue; r.g = [...new Set([...t.tags, ...(r.g || [])])]; if (t.nota && !(r.d || '').includes(t.nota)) r.d = (r.d ? r.d + ' ' : '') + t.nota; if (t.fontes) r.fx = t.fontes; r._h = null; }
+}
 function useBase(b) {
   DB = b.recs; TERMN = new Map(); BY = {}; for (const r of DB) BY[r.i] = r; KINDS = b.kinds; if (b.dist) DIST = b.dist; DISTN = DIST.map(d => d.name);
-  fixNames(); countKinds(); if (PINS) initPins();
+  fixNames(); countKinds(); applyTags(); if (PINS) initPins();
   const when = new Date(b.at).toLocaleString('pt-BR');
   BASEINFO.text = (b.bundled ? 'Base do mapa de ' + new Date(b.at).toLocaleDateString('pt-BR') + ' (nesta versão ela é atualizada quando eu republico o app).' : b.snapshot ? 'Base guardada no app (de ' + new Date(b.at).toLocaleDateString('pt-BR') + '), porque não deu para baixar a nova.' : b.stale ? 'Base de ' + when + ' (não deu para atualizar agora).' : 'Base atualizada em ' + when + '.') + ' ' + DB.length.toLocaleString('pt-BR') + ' pontos.';
   if (!F.kinds.size) F.kinds = new Set(Object.keys(KINDS).filter(k => k !== 'gtadb'));
@@ -700,7 +707,7 @@ const T0 = Date.now();
 (async () => {
   try {
     if (location.protocol === 'file:') { $('#lmsg').innerHTML = 'Abra o app pelo arquivo <b>ABRIR</b> da pasta, não pelo index.html.'; return; }
-    [META, PACKS, GUIDE, PINS] = await Promise.all([getJSON('data/meta.json'), getJSON('data/packs.json'), getJSON('data/guide.json'), getJSON('data/pins.json')]);
+    [META, PACKS, GUIDE, PINS] = await Promise.all([getJSON('data/meta.json'), getJSON('data/packs.json'), getJSON('data/guide.json'), getJSON('data/pins.json'), getJSON('data/tags.json').then(t => TAGS = t).catch(() => null)]);
     PIMG.onload = () => { pinReady = true; drawAll(); if (hlIds.size) highlight([...hlIds], false); }; PIMG.src = 'pins.webp';
     DIST = await getJSON('data/districts.json');
     const b = await loadBase(false); useBase(b);
