@@ -1,6 +1,6 @@
 // Leonida Explorer: funciona sem internet depois da primeira abertura.
 // Mapa, fotos e ícones: guardados e reaproveitados. Página, código e dados: busca a versão nova e, sem internet, usa a guardada.
-const V = 'le-v23';
+const V = 'le-v24';
 self.addEventListener('install', e => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V + '-m' && k !== V + '-a').map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

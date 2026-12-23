@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 23;
+const APP_VER = 24;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
 const cfg = { get k() { return localStorage.getItem('lp-key') || ''; } };
@@ -510,45 +510,105 @@ function applyMapFilter(f) {
   return rs.slice(0, Math.min(f.limite || 400, 400)).map(r => r.i);
 }
 function nnOrder(ids) { const rs = ids.map(i => BY[i]).filter(Boolean); if (!rs.length) return []; let cur = S.here || rs[0]; const out = [], left = [...rs]; while (left.length) { let bi = 0, bd = 1e9; left.forEach((r, i) => { const d = Math.hypot(r.x - cur.x, r.y - cur.y); if (d < bd) { bd = d; bi = i; } }); cur = left.splice(bi, 1)[0]; out.push(cur.i); } return out; }
-function buildPrompt(q, pointId) {
+function buildPrompt(q, pointId, ext) {
   const cand = retrieve(q); const ctx = {};
   if (pointId && BY[pointId]) { const r = BY[pointId]; ctx.ponto_selecionado = Object.assign(brief(r), { desc: r.d, desc_en: r.de, dica: r.cl, endereco_real: r.ra }); ctx.perto_do_ponto = nearby(r.x, r.y, 6, null, 15).filter(x => x.id !== r.i); }
   if (S.here && /perto|aqui|proxim|redor|onde estou/i.test(nrm(q))) ctx.perto_do_jogador = nearby(S.here.x, S.here.y, 8, null, 20);
   if (cand.length) ctx.pontos_relacionados = cand.map(brief);
   const g = guideSearch(q); ctx.guia = { progresso: g.progresso_do_jogador, perdiveis_relacionados: g.perdiveis_relacionados.slice(0, 8), pontos_sem_volta: (GUIDE.caps || []).map(c => 'Cap. ' + c.n + ': ' + c.psv) };
   if (/miss|cap[ií]tulo|ordem|hist[oó]ria/i.test(q)) ctx.guia.missoes = g.capitulos;
-  return `Você é a IA do app "Leonida Explorer", guia de GTA VI. Responda em português do Brasil, curto e direto, como um amigo que manja do jogo.
+  const fase = ext && ext.wiki ? 'wiki' : ext && ext.video ? 'video' : 'app';
+  const extra = fase === 'wiki' ? `\nTEXTO DA WIKI DO GTA (o app buscou agora; a wiki cobre todos os GTAs: use SÓ o que for de GTA VI / Leonida / Vice City de 2026):\n${ext.wiki.map(w => '### ' + w.titulo + ' (' + w.url + ')\n' + w.texto).join('\n\n')}\n`
+    : fase === 'video' ? `\nVÍDEO DO YOUTUBE (anexado; assista e use o que mostra): "${ext.video.titulo}" de ${ext.video.canal}.\n` : '';
+  const passo = fase === 'app'
+    ? `6. Se os DADOS DO APP NÃO respondem bem a pergunta, ponha "precisa_pesquisar": true e em "busca_en" 2 a 6 palavras em inglês para buscar na wiki e no YouTube (ex.: "bulletproof car", "alien easter egg"). Mesmo assim responda o que der com os dados do app.`
+    : `6. Se o ${fase === 'wiki' ? 'texto da wiki' : 'vídeo'} NÃO responde a pergunta sobre GTA VI, ponha "nao_achou": true.`;
+  return `Você é a IA do app "Leonida Explorer", guia de GTA VI (lançado em 19/11/2026). Responda em português do Brasil, curto e direto, como um amigo que manja do jogo.
 REGRAS (obrigatórias):
-1. Você NÃO tem internet e NÃO conhece GTA VI de memória. Use SOMENTE os DADOS DO APP abaixo. Nunca cite guias, sites, vídeos ou "a galera": você não leu nenhum.
-2. "pontos_relacionados" são os pontos do mapa que o app achou para esta pergunta. Leia nome, tipo e descrição de cada um e escolha os que respondem ao pedido (ex.: "carro blindado" = carro-forte, Stockade, veículo da SWAT, tanque). Coloque os ids escolhidos em "mostrar" e explique cada um em "resposta".
-3. Ignore pontos que não têm a ver com o pedido, mesmo que estejam perto do jogador. Só use "perto_do_jogador" se o pedido falar de perto/aqui.
-4. Se nenhum ponto dos DADOS DO APP servir, diga em uma frase que o mapa do app não tem isso e que a versão do Claude pesquisa na internet. Não invente nada.
-5. Ids: copie exatamente dos DADOS DO APP. Nunca invente ids.
+1. Você NÃO conhece GTA VI de memória. Use SOMENTE os DADOS DO APP${fase === 'wiki' ? ' e o TEXTO DA WIKI' : fase === 'video' ? ' e o VÍDEO' : ''}. Nunca cite guias, sites ou vídeos que não estão aqui.
+2. "pontos_relacionados" são os pontos do mapa que o app achou para esta pergunta. Escolha os que respondem ao pedido, coloque os ids em "mostrar" e explique cada um em "resposta".
+3. Ignore pontos que não têm a ver com o pedido, mesmo que estejam perto do jogador.
+4. Em "lugares", liste os lugares do jogo que a sua resposta citar (nome exato do jogo, em inglês se souber), na ordem em que o jogador deve ir: o app acha esses nomes no mapa.
+5. Ids: copie exatamente dos DADOS DO APP. Nunca invente ids nem fatos.
+${passo}
 CATEGORIAS (chave=nome): ${Object.entries(KINDS).map(([k, v]) => k + '=' + v.pt).join('; ')}
 DISTRITOS: ${DISTN.join(', ')}
-DADOS DO APP: ${JSON.stringify(ctx)}
+DADOS DO APP: ${JSON.stringify(ctx)}${extra}
 RESPONDA SOMENTE com este JSON, sem texto fora dele:
-{"resposta":"texto para o jogador","titulo":"título curto","mostrar":["ids escolhidos"],"filtro_mapa":null ou {"categorias":["chaves"],"distrito":null,"etiqueta":null,"texto":null,"perto_de":null ou "aqui" ou "id","raio":12,"nao_feitos":false,"com_codigo":false,"ultimate":false},"roteiro":null ou [{"id":"id","fazer":"o que fazer"}]}
-- "filtro_mapa": só quando o pedido for uma categoria inteira (ex.: todos os flamingos de Vice City); o app calcula os pontos sozinho.
+{"resposta":"texto para o jogador","titulo":"título curto","mostrar":["ids"],"lugares":[{"nome":"nome no jogo","nome_en":"nome em inglês","tipo":"tipo de lugar","bairro":"bairro, se souber","fazer":"o que fazer ali"}],"filtro_mapa":null ou {"categorias":["chaves"],"distrito":null,"etiqueta":null,"texto":null,"perto_de":null ou "aqui" ou "id","raio":12,"nao_feitos":false,"com_codigo":false,"ultimate":false},"roteiro":null ou [{"id":"id","fazer":"o que fazer"}],"precisa_pesquisar":false,"busca_en":"","nao_achou":false}
+- "filtro_mapa": só quando o pedido for uma categoria inteira (ex.: todos os flamingos de Vice City).
 - "roteiro": só se pedirem rota, ordem ou passo a passo.
 PERGUNTA: ${q}`;
 }
+/* ---------- busca comum: wiki do GTA (grátis, sem chave) ---------- */
+const WIKI = 'https://gta.fandom.com/';
+const cleanWiki = t => t.replace(/<ref[^>]*\/>/g, '').replace(/<ref[\s\S]*?<\/ref>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+  .replace(/\[\[(File|Image|Arquivo|Category):[^\]]*\]\]/gi, '').replace(/\{\{[^{}]*\}\}/g, '').replace(/\{\{[^{}]*\}\}/g, '')
+  .replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, '$2').replace(/\[\[([^\]]*)\]\]/g, '$1').replace(/'''?/g, '').replace(/<[^>]+>/g, '').replace(/\n{3,}/g, '\n\n').trim();
+async function wikiSearch(terms) {
+  const sj = await (await fetch(WIKI + 'api.php?action=query&list=search&format=json&origin=*&srlimit=6&srsearch=' + encodeURIComponent(terms + ' GTA VI'))).json();
+  const titles = ((sj.query || {}).search || []).map(x => x.title).filter(t => !/:/.test(t)).slice(0, 4);
+  const pages = await Promise.all(titles.map(async t => {
+    try {
+      const pj = await (await fetch(WIKI + 'api.php?action=parse&format=json&origin=*&redirects=1&prop=wikitext&page=' + encodeURIComponent(t))).json();
+      const raw = ((pj.parse || {}).wikitext || {})['*'] || ''; const txt = cleanWiki(raw);
+      if (!/GTA ?VI\b|Grand Theft Auto VI|Leonida/i.test(raw)) return null;
+      return { titulo: t, url: WIKI + 'wiki/' + encodeURIComponent(t.replace(/ /g, '_')), texto: txt.slice(0, 4500) };
+    } catch (e) { return null; }
+  }));
+  return pages.filter(Boolean).slice(0, 3);
+}
+/* ---------- YouTube: só se a wiki não resolver; usa a mesma chave do Gemini ---------- */
+async function ytSearch(terms) {
+  const r = await fetch('https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=3&videoDuration=medium&publishedAfter=2026-11-19T00:00:00Z&q=' + encodeURIComponent(terms + ' GTA 6') + '&key=' + encodeURIComponent(cfg.k.trim()));
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const m = JSON.stringify(j.error || {}); throw Object.assign(new Error(m), { code: /accessNotConfigured|SERVICE_DISABLED|has not been used|disabled/i.test(m) ? 'ytoff' : /BLOCKED|blocked|not allowed|restricted/i.test(m) ? 'ytblocked' : /quota/i.test(m) ? 'ytquota' : 'yt' }); }
+  const it = (j.items || [])[0]; if (!it) return null;
+  return { id: it.id.videoId, url: 'https://www.youtube.com/watch?v=' + it.id.videoId, titulo: it.snippet.title, canal: it.snippet.channelTitle };
+}
+const YT_HELP = { ytoff: 'Para eu poder assistir tutoriais do YouTube, falta ligar a API do YouTube no seu projeto do Google (uma vez só): abra <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">este link</a>, confira no topo se o projeto é o mesmo da sua chave do Gemini e toque em <b>Ativar</b>. É grátis.', ytblocked: 'A sua chave do Gemini está limitada só ao Gemini, então não consigo buscar no YouTube com ela.', ytquota: 'A cota grátis do YouTube de hoje acabou (volta às 5h).' };
 async function ask(q, force, img, pointId) {
   q = q.trim(); if (busy || (!q && !img)) return; if (!q) q = 'O que é isto e onde fica?';
   tab('chat'); const um = addMsg('u', q); if (img) { const im = document.createElement('img'); im.src = 'data:image/jpeg;base64,' + img; im.className = 'upimg'; um.prepend(im); }
   if (!cfg.k) { keyHelp(); return; }
-  const ck = 'qb23:' + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
+  const ck = 'qb24:' + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
   if (!force && !img) { const c = await idb.get(ck); if (c && Date.now() - c.at < 7 * 864e5) { show(c.out, q, c.at); return; } }
-  busy = true; $('#send').disabled = true; stMsg = addMsg('s', 'Respondendo com o mapa e o guia…');
+  busy = true; $('#send').disabled = true; stMsg = addMsg('s', 'Procurando no mapa e no guia…');
   try {
     let prompt = buildPrompt(q, pointId) + (img ? '\nO jogador mandou uma imagem (foto da TV ou print): descreva só o que dá para ver e, se for um lugar, inclua em "lugares".' : '');
     const conv = history.filter(h => h.role === 'user').slice(-3).map(h => 'Jogador: ' + h.text).join('\n');
     if (conv) prompt = 'CONVERSA ANTERIOR:\n' + conv + '\n\n' + prompt;
     const parts = [{ text: prompt }]; if (img) parts.push({ inline_data: { mime_type: 'image/jpeg', data: img } });
-    const body = { contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.3 } };
-    const j = await gem(body);
-    const r = { text: textOf(j), sources: sourcesOf(j) };
-    let out = parse(r.text || '');
+    const j = await gem({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.3 } });
+    const r = { text: textOf(j), sources: [] };
+    let out = parse(r.text || ''), ytNote = '';
+    // pesquisa: 1º wiki do GTA; YouTube só se a wiki não resolver
+    if (out && out.precisa_pesquisar && out.busca_en && !img) {
+      let done = false;
+      status('Procurando na wiki do GTA…');
+      const wiki = await wikiSearch(out.busca_en).catch(() => []);
+      if (wiki.length) {
+        status('Lendo ' + wiki.length + ' página(s) da wiki…');
+        try {
+          const jw = await gem({ contents: [{ role: 'user', parts: [{ text: buildPrompt(q, pointId, { wiki }) }] }], generationConfig: { temperature: 0.3 } });
+          const ow = parse(textOf(jw));
+          if (ow && !ow.nao_achou) { out = ow; r.sources = wiki.map(w => ({ title: 'Wiki do GTA: ' + w.titulo, url: w.url })); done = true; }
+        } catch (e) { ytNote = 'Não consegui ler a wiki agora: ' + esc(String(e.message || e).slice(0, 160)); done = true; }
+      }
+      if (!done) {
+        status('A wiki não tinha. Procurando tutorial no YouTube…');
+        try {
+          const v = await ytSearch(out.busca_en);
+          if (v) {
+            status('Assistindo: ' + v.titulo);
+            const jv = await gem({ contents: [{ role: 'user', parts: [{ file_data: { file_uri: v.url } }, { text: buildPrompt(q, pointId, { video: v }) }] }], generationConfig: { temperature: 0.3, mediaResolution: 'MEDIA_RESOLUTION_LOW' } });
+            const ov = parse(textOf(jv));
+            if (ov && !ov.nao_achou) { out = ov; r.sources = [{ title: 'YouTube: ' + v.titulo + ' (' + v.canal + ')', url: v.url }]; done = true; }
+          }
+        } catch (e) { ytNote = YT_HELP[e.code] || (e.code === 'yt' ? '' : 'Não consegui assistir o vídeo agora: ' + esc(String(e.message || e).slice(0, 160))); }
+      }
+      if (!done) out.resposta = (out.resposta || '') + '\n\n(Não achei nada a mais na wiki' + (ytNote ? '' : ' nem no YouTube') + '.)';
+    }
     stMsg.remove(); stMsg = null;
     if (!out) { addMsg('a', r.text || 'Não consegui montar a resposta. Tente de novo.'); return; }
     // liga os lugares citados aos pontos que já existem no mapa
@@ -569,6 +629,7 @@ async function ask(q, force, img, pointId) {
     out.soFiltro = true;
     history.push({ role: 'user', text: q }, { role: 'model', text: out.resposta || '' });
     if (!img) await idb.set(ck, { at: Date.now(), out }); show(out, q);
+    if (ytNote) { const d = addMsg('s', ''); d.innerHTML = ytNote; }
   } catch (e) {
     if (stMsg) { stMsg.remove(); stMsg = null; }
     if (e && e.code === 'nokey') { addMsg('s', e.message); keyHelp(); }
