@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 19;
+const APP_VER = 20;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
 const cfg = { get k() { return localStorage.getItem('lp-key') || ''; } };
@@ -395,35 +395,36 @@ function progressInfo() {
   return Object.keys(S.mis).length ? 'história concluída' : 'não informado';
 }
 /* ---------- IA: Claude (assinatura do jogador) com pesquisa na web ---------- */
-/* ---------- Gemini: um modelo fixo (2.5 Flash), UMA chamada por pergunta, pesquisa do Google ligada ---------- */
+/* ---------- Gemini: modelo fixo, uma chamada por pergunta, sem ferramentas ----------
+   Padrão: gemini-3.5-flash-lite — o modelo que o próprio Google indica e que é gratuito no plano grátis.
+   Se o Google aposentar esse nome (erro 404), o app troca sozinho pelo Flash-Lite mais novo da lista (ler a lista não gasta cota). */
+const MODEL_DEFAULT = 'gemini-3.5-flash-lite';
+['lp-model', 'lp-models', 'lp-check'].forEach(k => localStorage.removeItem(k)); // limpa escolhas das versões antigas
+const curModel = () => localStorage.getItem('le-model') || MODEL_DEFAULT;
 async function gfetch(path, body) {
   const init = { method: body ? 'POST' : 'GET', headers: { 'x-goog-api-key': cfg.k.trim() } };
   if (body) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(body); }
   try { return await fetch(GEM + path, init); }
   catch (e) { throw new Error(navigator.onLine === false ? 'Sem internet no aparelho.' : 'Não consegui falar com o Google. Confira a internet e tente de novo.'); }
 }
-async function gem(body) {
+async function newestLite() {
+  const r = await gfetch('models?pageSize=200'); const j = await r.json().catch(() => ({}));
+  const ms = (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace('models/', '')).filter(m => /^gemini-\d[\d.]*-flash-lite$/.test(m));
+  return ms.sort((x, y) => y.localeCompare(x, undefined, { numeric: true }))[0] || null;
+}
+async function gem(body, t = {}) {
   if (!cfg.k) throw Object.assign(new Error('Falta a chave do Gemini.'), { code: 'nokey' });
-  const model = localStorage.getItem('lp-model') || await chooseModel();
+  const model = curModel();
   const r = await gfetch('models/' + model + ':generateContent', body);
   const j = await r.json().catch(() => ({}));
   if (r.ok) return j;
   const msg = (j.error && j.error.message) || ('erro ' + r.status);
-  if (r.status === 404) { localStorage.removeItem('lp-model'); throw new Error('O Google tirou o modelo ' + model + ' do ar. Pergunte de novo que o app escolhe o Flash atual.'); }
-  if (r.status === 429) throw Object.assign(new Error(msg), { code: 'quota', zero: /limit: ?0\b/.test(msg), model });
-  if (r.status === 503 || r.status === 500) throw Object.assign(new Error('O Google disse que o ' + model + ' está sobrecarregado agora (erro do lado deles, não da sua chave). Espere alguns segundos e tente de novo.'), { code: 'busy' });
-  if ((r.status === 400 || r.status === 403) && /api key|api_key|permission/i.test(msg)) throw Object.assign(new Error('O Google recusou a chave. Confira em Ajustes.'), { code: 'nokey' });
+  if (r.status === 404 && !t.nf) { const nm = await newestLite(); if (nm && nm !== model) { localStorage.setItem('le-model', nm); return gem(body, { ...t, nf: true }); } }
+  if ((r.status === 503 || r.status === 500) && !t.busy) { status('O Google está ocupado, tentando de novo…'); await sleep(4000); return gem(body, { ...t, busy: true }); }
+  if (r.status === 503 || r.status === 500) throw new Error('O Google está sobrecarregado agora. Pergunte de novo daqui a pouco.');
+  if (r.status === 429) throw new Error(/per ?minute|PerMinute/i.test(msg) ? 'Muitas perguntas seguidas. Espere 1 minuto e pergunte de novo.' : 'Acabou a cota grátis de hoje do Google. Ela volta às 5h (horário de Brasília).');
+  if ((r.status === 400 || r.status === 403) && /api key|api_key|permission/i.test(msg)) throw Object.assign(new Error('O Google recusou a chave. Confira em Mais → Ajustes.'), { code: 'nokey' });
   throw new Error('O Google respondeu ' + r.status + ': ' + msg.slice(0, 200));
-}
-/* escolhe o Flash normal mais novo (sem Lite, sem prévia) só lendo a lista de modelos: não gasta cota */
-async function chooseModel(lite) {
-  const r = await gfetch('models?pageSize=200'); const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error('O Google recusou a chave: ' + ((j.error && j.error.message) || r.status)), { code: 'nokey' });
-  const ms = (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace('models/', '')).filter(m => /^gemini-\d/.test(m) && /flash/.test(m) && !/preview|exp|image|tts|audio|live|robotics|computer|embedding/.test(m));
-  const pool = ms.filter(m => lite ? /lite/.test(m) : !/lite/.test(m));
-  const pick = pool.sort((x, y) => y.localeCompare(x, undefined, { numeric: true }))[0];
-  if (!pick) throw new Error(lite ? 'O Google não oferece um Flash-Lite para esta chave.' : 'O Google não oferece um Flash normal para esta chave.');
-  localStorage.setItem('lp-model', pick); localStorage.setItem('lp-models', JSON.stringify(ms.sort((x, y) => y.localeCompare(x, undefined, { numeric: true })))); return pick;
 }
 const textOf = j => ((j.candidates || [])[0]?.content?.parts || []).filter(p => p.text && !p.thought).map(p => p.text).join('');
 const sourcesOf = j => { const g = ((j.candidates || [])[0] || {}).groundingMetadata || {}; const seen = new Set(); return (g.groundingChunks || []).map(c => c.web).filter(w => w && w.uri && !seen.has(w.uri) && seen.add(w.uri)).map(w => ({ url: w.uri, title: w.title || w.uri })); };
@@ -523,11 +524,11 @@ RESPONDA SOMENTE com JSON (sem texto fora dele):
 - "lugares": TODO lugar do jogo que a resposta mencionar (lojas, oficinas, pontos de easter egg…), na ordem em que o jogador deve ir. O app procura esses nomes no mapa e deixa só eles visíveis. Escreva o nome exatamente como no jogo.
 PERGUNTA: ${q}`;
 }
-async function ask(q, force, img, pointId, noWeb) {
+async function ask(q, force, img, pointId) {
   q = q.trim(); if (busy || (!q && !img)) return; if (!q) q = 'O que é isto e onde fica?';
   tab('chat'); const um = addMsg('u', q); if (img) { const im = document.createElement('img'); im.src = 'data:image/jpeg;base64,' + img; im.className = 'upimg'; um.prepend(im); }
   if (!cfg.k) { keyHelp(); return; }
-  const ck = 'qaB:' + (noWeb ? 'x:' : '') + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
+  const ck = 'qaB:' + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
   if (!force && !img) { const c = await idb.get(ck); if (c && Date.now() - c.at < 7 * 864e5) { show(c.out, q, c.at); return; } }
   busy = true; $('#send').disabled = true; stMsg = addMsg('s', 'Respondendo com o mapa e o guia…');
   try {
@@ -561,12 +562,6 @@ async function ask(q, force, img, pointId, noWeb) {
   } catch (e) {
     if (stMsg) { stMsg.remove(); stMsg = null; }
     if (e && e.code === 'nokey') { addMsg('s', e.message); keyHelp(); }
-    else if (e && e.code === 'quota') {
-      const d = addMsg('s', ''); d.innerHTML = (e.zero ? '<b>O plano grátis do Google não libera o ' + esc(e.model) + '.</b>' : '<b>O Google recusou por limite do plano grátis (' + esc(e.model) + ').</b> Se foi o limite por minuto, espere 1 minuto. Se foi o do dia, ele volta às 5h (horário de Brasília).') + '<br><span class="mute">Mensagem do Google: ' + esc(String(e.message).slice(0, 220)) + '</span>';
-      if (e.zero && !/lite/.test(e.model)) { const b = document.createElement('button'); b.className = 'btn s'; b.style.marginTop = '8px'; b.textContent = 'Usar o Flash-Lite e perguntar de novo'; b.onclick = async () => { try { await chooseModel(true); renderSettings(); ask(q, true, img, pointId); } catch (er) { addMsg('s', er.message); } }; d.appendChild(b); }
-    }
-    else if (e && e.code === 'busy') { const d = addMsg('s', e.message); const b = document.createElement('button'); b.className = 'btn s'; b.style.marginTop = '8px'; b.style.display = 'block'; b.textContent = 'Tentar de novo'; b.onclick = () => ask(q, true, img, pointId); d.appendChild(b);
-      if (!/lite/.test(localStorage.getItem('lp-model') || '')) { const b2 = document.createElement('button'); b2.className = 'btn s'; b2.style.marginTop = '8px'; b2.style.display = 'block'; b2.textContent = 'Usar o Flash-Lite (recomendado pelo Google) e perguntar de novo'; b2.onclick = async () => { try { await chooseModel(true); renderSettings(); ask(q, true, img, pointId); } catch (er) { addMsg('s', er.message); } }; d.appendChild(b2); } }
     else addMsg('s', 'Deu erro: ' + ((e && e.message) || e));
   } finally { busy = false; $('#send').disabled = false; }
 }
@@ -665,18 +660,14 @@ $('#guiL').addEventListener('click', e => {
 /* ---------- ajustes ---------- */
 function renderSettings() {
   $('#kInfo').textContent = cfg.k ? 'Chave salva neste aparelho (termina em …' + cfg.k.slice(-4) + ').' : 'Nenhuma chave salva ainda.';
-  const mi = $('#mInfo'); if (mi) mi.textContent = 'Uma chamada por pergunta, sem pesquisa na internet (o plano grátis do Google não libera). Se um modelo vive sobrecarregado, escolha outro aqui.';
-  let ms = []; try { ms = JSON.parse(localStorage.getItem('lp-models') || '[]'); } catch (e) { }
-  const cur = localStorage.getItem('lp-model') || ''; if (cur && !ms.includes(cur)) ms.unshift(cur);
-  $('#mSel').innerHTML = ms.length ? ms.map(m => `<option ${m === cur ? 'selected' : ''}>${esc(m)}</option>`).join('') : '<option value="">Escolhido na 1ª pergunta</option>';
+  const mi = $('#mInfo'); if (mi) mi.textContent = 'IA: ' + curModel() + ' (gratuito). Uma chamada por pergunta. Sem pesquisa na internet, porque o plano grátis do Google não libera.';
   $('#bInfo').textContent = BASEINFO.text || '';
 }
-$('#mSel').onchange = e => { if (e.target.value) { localStorage.setItem('lp-model', e.target.value); toast('Modelo: ' + e.target.value); } };
 $('#kSave').onclick = () => {
   const v = $('#kIn').value.trim(); if (!v) { $('#kMsg').textContent = 'Cole a chave na caixa primeiro.'; return; }
-  localStorage.setItem('lp-key', v); localStorage.removeItem('lp-model'); $('#kIn').value = ''; renderSettings(); $('#kMsg').textContent = '✓ Chave salva. Pode ir para a aba IA e perguntar.';
+  localStorage.setItem('lp-key', v); $('#kIn').value = ''; renderSettings(); $('#kMsg').textContent = '✓ Chave salva. Pode ir para a aba IA e perguntar.';
 };
-$('#kDel').onclick = () => { localStorage.removeItem('lp-key'); localStorage.removeItem('lp-model'); renderSettings(); $('#kMsg').textContent = 'Chave apagada deste aparelho.'; };
+$('#kDel').onclick = () => { localStorage.removeItem('lp-key'); renderSettings(); $('#kMsg').textContent = 'Chave apagada deste aparelho.'; };
 $('#bUpd').onclick = async () => { $('#bInfo').textContent = 'Atualizando…'; const b = await loadBase(true); useBase(b); drawAll(); renderKinds(); renderProg(); };
 $('#bClrQA').onclick = async () => { try { indexedDB.deleteDatabase('leonida-pocket'); } catch (e) { } toast('Respostas guardadas apagadas.'); };
 function renderProg() {
