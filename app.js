@@ -1,14 +1,16 @@
-/* Leonida Explorer — mapa, guia e IA (Gemini) de GTA VI */
+/* Leonida Explorer — versão B (GitHub): mapa, guia e IA Gemini 2.5 Flash com pesquisa no Google */
 {
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 13;
+const APP_VER = 14;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
+const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
+const MODEL = 'gemini-2.5-flash';
+const cfg = { get k() { return localStorage.getItem('lp-key') || ''; } };
 const OGM = 'https://gta6.fbritoferreira.com/';
 const GTADB_URL = 'https://raw.githubusercontent.com/rolux/gtadb.org/main/map/data/6/landmarks.json';
-const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
 
 let DB = [], BY = {}, META, KINDS, PACKS, GUIDE, DIST = [], DISTN = [], BASEINFO = {};
 const S = { done: {}, saved: [], routes: [], here: null, mis: {}, per: {} };
@@ -28,7 +30,6 @@ const LS = 'lp-state-v1';
 try { Object.assign(S, JSON.parse(localStorage.getItem(LS) || '{}')); } catch (e) { }
 S.mis = S.mis || {}; S.per = S.per || {};
 const save = () => { try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) { } };
-const cfg = { get k() { return localStorage.getItem('lp-key') || ''; }, get model() { return localStorage.getItem('lp-model') || ''; }, get check() { return localStorage.getItem('lp-check') !== '0'; } };
 
 /* ---------- carregar ---------- */
 async function getJSON(u, onp) {
@@ -124,19 +125,60 @@ const col = k => (KINDS[k] || {}).c || '#ccc';
 const rad = () => { const z = map.getZoom(); return z <= 0 ? 2.5 : z <= 2 ? 3.5 : 4.5; };
 function initMap() {
   map = L.map('map', { crs: L.CRS.Simple, zoomSnap: .25, minZoom: -2, maxZoom: 7, zoomControl: false, maxBounds: [[-1150, -130], [130, 1150]], maxBoundsViscosity: .6 });
-  map.attributionControl.setPrefix(false).addAttribution('Open GTA 6 Map · GTADB · CC BY 4.0');
+  map.attributionControl.setPrefix(false).addAttribution('Mapa: GTADB (gtadb.org) · Dados: Open GTA 6 Map + GTADB · CC BY 4.0');
   const TL = L.TileLayer.extend({ createTile(c, done) { const img = document.createElement('img'); img.alt = ''; packURL('tiles', `${c.z},${c.y},${c.x}`).then(u => { if (u) { img.onload = () => done(null, img); img.onerror = () => done(null, img); img.src = u; } else done(null, img); }).catch(() => done(null, img)); return img; } });
-  new TL('', { tileSize: 256, minZoom: -2, maxZoom: 7, minNativeZoom: -2, maxNativeZoom: 4, noWrap: true, bounds: [[-1024, 0], [0, 1024]] }).addTo(map);
+  new TL('', { tileSize: 256, minZoom: -2, maxZoom: 7, minNativeZoom: 0, maxNativeZoom: 5, noWrap: true, bounds: [[-1024, 0], [0, 1024]] }).addTo(map);
   renderer = L.canvas({ padding: .3, tolerance: 8 });
   layer = L.layerGroup().addTo(map); hl = L.layerGroup().addTo(map); routeL = L.layerGroup().addTo(map);
   if (innerWidth >= 900) L.control.zoom({ position: 'bottomleft' }).addTo(map);
   map.on('click', () => { if (innerWidth < 900 && dState !== 'min') setDock('min'); });
   const mob = innerWidth < 900;
   map.fitBounds([[-735, 240], [-340, 625]], { paddingTopLeft: [8, 70], paddingBottomRight: [mob ? 8 : 450, mob ? innerHeight * .47 : 8] });
-  map.on('zoomend', () => { const r = rad(); layer.eachLayer(m => m.setRadius(r)); });
+  map.on('zoomend', () => { const want = !!(PINS && pinReady) && (!!F.ids || map.getZoom() >= PZ || layer.getLayers().length <= PMAX); if (want !== pinMode) { drawAll(); return; } if (!pinMode) { const r = rad(); layer.eachLayer(m => m.setRadius(r)); } });
   let lastHere = 0;
   map.on('contextmenu', e => { if (Date.now() - lastHere < 1500) return; lastHere = Date.now(); S.here = { x: +e.latlng.lng.toFixed(1), y: +(-e.latlng.lat).toFixed(1) }; save(); setHere(); toast('Você está aqui. Pergunte à IA "o que tem perto de mim".'); });
 }
+
+/* ---------- ícones (pins do Open GTA 6 Map, CC BY 4.0; ícones Lucide, ISC) ---------- */
+const PIN_AL = { comics: 'magazine', 'cafe-takeout': 'street-food', 'food-and-drink': 'bar', 'phone-store': 'electronics', parachuting: 'base-jump', 'gang-compound': 'gang-operation', 'vehicle-mod-shop': 'pay-n-spray' };
+const PIN_KD = { card: 'collectible-card', magazine: 'magazine', bookswap: 'book-swap', waink: 'waink-curiosity', food: 'bar', transport: 'bus-stop', safehouse: 'safehouse', fence: 'fence', loot: 'yellow-loot-box', watch: 'luxury-watch', easteregg: 'easter-egg', gtadb: 'landmark' };
+let PINS = null, PIDX = {}, USUAL = {}, KPIN = {};
+const PIMG = new Image(); let pinReady = false;
+const PZ = 3.5, PMAX = 400;
+const ptype = i => i.replace(/-\d+$/, '');
+function initPins() {
+  PINS.names.forEach((n, i) => PIDX[n] = i);
+  const t = {}; for (const r of DB) { const ty = ptype(r.i); (t[ty] || (t[ty] = {}))[r.k] = (t[ty][r.k] || 0) + 1; }
+  USUAL = {}; for (const ty in t) USUAL[ty] = Object.entries(t[ty]).sort((a, b) => b[1] - a[1])[0][0];
+  const kc = {}; for (const r of DB) { r._p = undefined; const p = pinOf(r); (kc[r.k] || (kc[r.k] = {}))[p] = (kc[r.k][p] || 0) + 1; }
+  KPIN = {}; for (const k in kc) KPIN[k] = +Object.entries(kc[k]).sort((a, b) => b[1] - a[1])[0][0];
+}
+function pinOf(r) {
+  if (r._p !== undefined) return r._p;
+  const ty = ptype(r.i), w = PIN_AL[ty] || (ty.startsWith('card-') ? 'collectible-card' : ty);
+  let p = (!USUAL[ty] || USUAL[ty] === r.k) && w in PIDX ? PIDX[w] : undefined;
+  if (p === undefined && PIN_KD[r.k] in PIDX) p = PIDX[PIN_KD[r.k]];
+  if (p === undefined) p = PIDX['k-' + r.k];
+  if (p === undefined) p = PIDX['k-other'];
+  return (r._p = p);
+}
+function pinSpan(p, w = 22) {
+  if (!PINS || p === undefined) return '';
+  const s = w / PINS.w, c = p % PINS.cols, rw = Math.floor(p / PINS.cols);
+  return `<span class="pin" style="width:${w}px;height:${(PINS.h * s).toFixed(1)}px;background-size:${(PINS.W * s).toFixed(1)}px ${(PINS.H * s).toFixed(1)}px;background-position:-${(c * PINS.w * s).toFixed(1)}px -${(rw * PINS.h * s).toFixed(1)}px"></span>`;
+}
+const PinM = L.CircleMarker.extend({
+  _updateBounds() { const p = this._point, w = this.options.pw / 2 + 2, h = this.options.ph + 2; this._pxBounds = new L.Bounds(p.subtract([w, h]), p.add([w, 2])); },
+  _containsPoint(p) { return this._pxBounds.contains(p); },
+  _updatePath() {
+    const c = this._renderer._ctx; if (!c || !pinReady || this._empty()) return;
+    const o = this.options, p = this._point, sx = (o.pin % PINS.cols) * PINS.w, sy = Math.floor(o.pin / PINS.cols) * PINS.h;
+    c.save(); c.globalAlpha = o.faded ? .5 : 1;
+    c.drawImage(PIMG, sx, sy, PINS.w, PINS.h, Math.round(p.x - o.pw / 2), Math.round(p.y - o.ph), o.pw, o.ph);
+    c.restore();
+  }
+});
+let pinMode = false;
 function setHere() { if (hereM) { hereM.remove(); hereM = null; } if (S.here) hereM = L.marker(LL(S.here.x, S.here.y), { icon: L.divIcon({ className: '', html: '<div class="here"></div>', iconSize: [22, 22] }), interactive: false }).addTo(map); }
 function pass(r) {
   if (F.ids) return F.ids.has(r.i);
@@ -148,18 +190,26 @@ function pass(r) {
   return true;
 }
 function marker(r, big) {
+  if ((pinMode || big) && pinReady) {
+    const pw = big ? 38 : 28, m = new PinM(LL(r.x, r.y), { renderer, radius: pw / 2, pin: pinOf(r), pw, ph: Math.round(pw * PINS.h / PINS.w), faded: !!S.done[r.i] && !big });
+    m.on('click', () => openItem(r.i)); return m;
+  }
   const m = L.circleMarker(LL(r.x, r.y), { renderer, radius: big ? 8 : rad(), weight: big ? 2.5 : 1, color: big ? '#fff' : '#0b0f1a', fillColor: S.done[r.i] ? '#6b7280' : col(r.k), fillOpacity: S.done[r.i] ? .55 : .95 });
   m.on('click', () => openItem(r.i)); return m;
 }
 function drawAll() {
-  if (!map) return; layer.clearLayers(); let n = 0;
-  for (const r of DB) if (pass(r)) { layer.addLayer(marker(r, false)); n++; }
+  if (!map) return; layer.clearLayers();
+  const list = DB.filter(pass), n = list.length;
+  pinMode = !!(PINS && pinReady) && (!!F.ids || n <= PMAX || map.getZoom() >= PZ);
+  if (pinMode) list.sort((a, b) => a.y - b.y);
+  for (const r of list) layer.addLayer(marker(r, false));
   $('#filN').textContent = F.ids ? F.ids.size : n;
   $('#bFil').classList.toggle('on', !!(F.ids || F.dist || F.notdone || F.photo || F.ult));
 }
 function highlight(ids, fit = true) {
   hl.clearLayers(); const pts = [];
-  for (const i of ids) { const r = BY[i]; if (!r) continue; hl.addLayer(marker(r, true)); pts.push(LL(r.x, r.y)); }
+  const few = ids.length <= 30;
+  for (const i of ids) { const r = BY[i]; if (!r) continue; hl.addLayer(marker(r, few)); pts.push(LL(r.x, r.y)); }
   if (fit && pts.length) { if (pts.length === 1) map.setView(pts[0], Math.max(map.getZoom(), 4)); else map.fitBounds(L.latLngBounds(pts).pad(.25), { paddingBottomRight: [innerWidth < 900 ? 0 : 440, innerWidth < 900 ? innerHeight * .45 : 0], maxZoom: 5 }); }
 }
 
@@ -202,7 +252,7 @@ const note = t => addMsg('s', t);
 let toastT; function toast(t) { let el = $('#toast'); if (!el) { el = document.createElement('div'); el.id = 'toast'; document.body.appendChild(el); } el.textContent = t; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 2600); }
 const kname = k => (KINDS[k] || {}).pt || k;
 function rowHTML(r, sub) {
-  return `<div class="row" data-id="${esc(r.i)}">${r.s ? `<img class="thumb" data-shot="${esc(r.i)}" alt="">` : `<span class="dot" style="background:${esc(col(r.k))}"></span>`}<div class="t"><b>${esc(r.n)}</b><small>${esc(sub || (kname(r.k) + (r.r ? ' · ' + r.r : r.a ? ' · ' + r.a : '') + (r.c ? ' · código ' + r.c : '')))}</small></div><button class="chk${S.done[r.i] ? ' on' : ''}" data-done="${esc(r.i)}" aria-label="Marcar como feito">${S.done[r.i] ? '✓' : ''}</button></div>`;
+  return `<div class="row" data-id="${esc(r.i)}">${r.s ? `<img class="thumb" data-shot="${esc(r.i)}" alt="">` : (pinSpan(pinOf(r)) || `<span class="dot" style="background:${esc(col(r.k))}"></span>`)}<div class="t"><b>${esc(r.n)}</b><small>${esc(sub || (kname(r.k) + (r.r ? ' · ' + r.r : r.a ? ' · ' + r.a : '') + (r.c ? ' · código ' + r.c : '')))}</small></div><button class="chk${S.done[r.i] ? ' on' : ''}" data-done="${esc(r.i)}" aria-label="Marcar como feito">${S.done[r.i] ? '✓' : ''}</button></div>`;
 }
 function hydrate(el) { el.querySelectorAll('img[data-shot]').forEach(img => { const r = BY[img.dataset.shot]; if (r) setImg(img, r); }); }
 document.addEventListener('click', e => {
@@ -269,7 +319,7 @@ function renderKinds() {
   const groups = [...new Set(Object.values(KINDS).map(v => v.g))];
   $('#kinds').innerHTML = groups.map(g => {
     const ks = Object.entries(KINDS).filter(([, v]) => v.g === g).sort((a, b) => a[1].pt.localeCompare(b[1].pt));
-    return `<details class="grp" open><summary>${esc(g)}</summary>${ks.map(([k, v]) => `<label class="kd"><input type="checkbox" data-k="${esc(k)}" ${F.kinds.has(k) ? 'checked' : ''}><span class="dot" style="background:${esc(v.c)}"></span><span class="t">${esc(v.pt)}</span><span class="mute">${cnt[k] || 0}/${v.n}</span></label>`).join('')}</details>`;
+    return `<details class="grp" open><summary>${esc(g)}</summary>${ks.map(([k, v]) => `<label class="kd"><input type="checkbox" data-k="${esc(k)}" ${F.kinds.has(k) ? 'checked' : ''}>${pinSpan(KPIN[k], 18) || `<span class="dot" style="background:${esc(v.c)}"></span>`}<span class="t">${esc(v.pt)}</span><span class="mute">${cnt[k] || 0}/${v.n}</span></label>`).join('')}</details>`;
   }).join('');
 }
 $('#kinds').addEventListener('change', e => { const k = e.target.dataset.k; if (!k) return; e.target.checked ? F.kinds.add(k) : F.kinds.delete(k); F.ids = null; drawAll(); });
@@ -345,38 +395,65 @@ function progressInfo() {
   for (const c of GUIDE.caps || []) { const i = c.missoes.findIndex((m, j) => !S.mis[c.n + ':' + j]); if (i >= 0) return `Capítulo ${c.n} (${c.nome}); próxima missão: ${c.missoes[i].nome}`; }
   return Object.keys(S.mis).length ? 'história concluída' : 'não informado';
 }
-/* ---------- Gemini: um modelo fixo, uma chamada por pergunta, sem ferramentas ---------- */
+/* ---------- IA: Claude (assinatura do jogador) com pesquisa na web ---------- */
+/* ---------- Gemini: um modelo fixo (2.5 Flash), UMA chamada por pergunta, pesquisa do Google ligada ---------- */
 async function gfetch(path, body) {
-  const init = { method: body ? 'POST' : 'GET', headers: { 'x-goog-api-key': cfg.k.trim() } };
-  if (body) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(body); }
+  const init = { method: 'POST', headers: { 'x-goog-api-key': cfg.k.trim(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
   try { return await fetch(GEM + path, init); }
   catch (e) { throw new Error(navigator.onLine === false ? 'Sem internet no aparelho.' : 'Não consegui falar com o Google. Confira a internet e tente de novo.'); }
 }
 async function gem(body) {
   if (!cfg.k) throw Object.assign(new Error('Falta a chave do Gemini.'), { code: 'nokey' });
-  if (!cfg.model) await chooseModel();
-  const r = await gfetch('models/' + cfg.model + ':generateContent', body);
+  const r = await gfetch('models/' + MODEL + ':generateContent', body);
   const j = await r.json().catch(() => ({}));
   if (r.ok) return j;
   const msg = (j.error && j.error.message) || ('erro ' + r.status);
-  if (r.status === 429) throw new Error('O Google recusou por limite do plano grátis (' + cfg.model + '). Se foi por minuto, espere 1 minuto; se foi do dia, volta às 5h. Mensagem do Google: ' + msg.slice(0, 200));
+  if (r.status === 429) throw Object.assign(new Error(msg), { code: 'quota' });
   if (r.status === 503) throw new Error('O Gemini está sobrecarregado agora. Tente de novo em alguns segundos.');
+  if ((r.status === 400 || r.status === 403) && /api key|api_key|permission/i.test(msg)) throw Object.assign(new Error('O Google recusou a chave. Confira em Ajustes.'), { code: 'nokey' });
   throw new Error('O Google respondeu ' + r.status + ': ' + msg.slice(0, 200));
 }
 const textOf = j => ((j.candidates || [])[0]?.content?.parts || []).filter(p => p.text && !p.thought).map(p => p.text).join('');
-/* escolhe o modelo Flash normal (sem "lite", sem prévia), só lendo a lista; não gasta cota */
-async function chooseModel() {
-  const r = await gfetch('models?pageSize=200'); const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error('O Google recusou a chave: ' + ((j.error && j.error.message) || r.status));
-  const ms = (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent') && /^models\/gemini/.test(m.name) && !/image|tts|audio|embedding|live|robotics|computer/.test(m.name)).map(m => m.name.replace('models/', ''));
-  const normal = ms.filter(m => /flash/.test(m) && !/lite|preview|exp/.test(m));
-  const pick = normal.find(m => /latest/.test(m)) || normal.sort((x, y) => y.localeCompare(x, undefined, { numeric: true }))[0] || ms[0];
-  if (!pick) throw new Error('Nenhum modelo Gemini disponível para esta chave.');
-  localStorage.setItem('lp-model', pick); localStorage.setItem('lp-models', JSON.stringify(ms)); renderSettings(); return pick;
+const sourcesOf = j => { const g = ((j.candidates || [])[0] || {}).groundingMetadata || {}; const seen = new Set(); return (g.groundingChunks || []).map(c => c.web).filter(w => w && w.uri && !seen.has(w.uri) && seen.add(w.uri)).map(w => ({ url: w.uri, title: w.title || w.uri })); };
+function initAI() { renderSettings(); if (!cfg.k) keyHelp(); }
+function keyHelp() {
+  const d = addMsg('s', ''); d.innerHTML = `<b>Falta a chave do Gemini.</b><br>1. Abra <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> e entre com sua conta Google.<br>2. Toque em "Create API key" e copie a chave.<br>3. Aqui no app, vá em <b>Ajustes</b>, cole a chave e toque em <b>Salvar</b>.`;
+  const b = document.createElement('button'); b.className = 'btn s p'; b.style.marginTop = '8px'; b.textContent = 'Abrir Ajustes'; b.onclick = () => tab('aju'); d.appendChild(b);
 }
 function parse(t) { const a = t.indexOf('{'), b = t.lastIndexOf('}'); if (a < 0 || b < a) return null; try { return JSON.parse(t.slice(a, b + 1)); } catch (e) { return null; } }
 let stMsg = null; const status = t => { if (stMsg) stMsg.textContent = t; };
-
+/* liga cada lugar citado pela pesquisa a um ponto que já existe na base */
+const KIND_HINT = { oficina: ['shop', 'gtadb'], mecanica: ['shop', 'gtadb'], tunagem: ['shop', 'gtadb'], roupa: ['clothing', 'shop', 'store', 'gtadb'], loja: ['shop', 'store', 'clothing', 'gtadb'], arma: ['shop', 'gtadb'], cofre: ['safe'], flamingo: ['flamingo'], easter: ['easteregg'], segredo: ['easteregg'], bar: ['gtadb', 'food'], restaurante: ['food', 'gtadb'] };
+const SRC_RANK = { ogm: 0, safecode: 1, 'ogm-place': 2, gtadb: 3 };
+function matchPlace(l) {
+  const names = [l.nome, l.nome_en].filter(Boolean).map(n => nrm(n).replace(/[^a-z0-9]+/g, ' ').trim()).filter(n => n.length > 2);
+  if (!names.length) return { ok: false, cands: [] };
+  const tw = nrm((l.tipo || '') + ' ' + (l.categoria || '')); const hint = new Set(Object.entries(KIND_HINT).filter(([k]) => tw.includes(k)).flatMap(([, v]) => v)); if (l.categoria && KINDS[l.categoria]) hint.add(l.categoria);
+  const bairro = nrm(l.bairro || '');
+  const scored = [];
+  for (const r of DB) {
+    const rn = nrm((r.n || '') + ' | ' + (r.ne || '')).replace(/[^a-z0-9|]+/g, ' ').replace(/ *\| */g, '|').trim();
+    let s = 0;
+    for (const n of names) {
+      if (rn.split('|').some(x => x.trim() === n)) s = Math.max(s, 10);
+      else if (rn.includes(n)) s = Math.max(s, 7);
+      else { const t = n.split(' ').filter(x => x.length > 2 || /^\d+$/.test(x)); const words = rn.split(/[ |]/); const hit = t.filter(x => /^\d+$/.test(x) ? words.includes(x) : rn.includes(x)).length; if (t.length && hit / t.length >= .6) s = Math.max(s, 3 + 4 * hit / t.length - (t.some(x => /^\d+$/.test(x) && !words.includes(x)) ? 3 : 0)); }
+    }
+    if (!s) continue;
+    if (hint.size && hint.has(r.k)) s += 1.5;
+    if (bairro && nrm((r.r || '') + ' ' + (r.a || '')).includes(bairro)) s += 1.5;
+    scored.push([r, s]);
+  }
+  scored.sort((a, b) => b[1] - a[1]);
+  const best = scored[0];
+  if (best && best[1] >= 7) {
+    // empate: o mesmo lugar vindo de duas bases (pontos colados) vira um só; filiais diferentes aparecem todas
+    const tied = scored.filter(x => x[1] === best[1]).map(x => x[0]).sort((a, b) => (SRC_RANK[a.src] ?? 9) - (SRC_RANK[b.src] ?? 9));
+    const uniq = []; for (const r of tied) if (!uniq.some(u => Math.hypot(u.x - r.x, u.y - r.y) < 6)) uniq.push(r);
+    if (uniq.length === 1 || bairro || uniq.length <= 8) return { ok: true, r: uniq[0], rs: uniq.slice(0, 8) };
+  }
+  return { ok: false, cands: scored.slice(0, 3).map(x => x[0]) };
+}
 /* ===== IA em UMA chamada: o app recupera os dados localmente e manda tudo junto
    (padrão "recupera e depois gera"). A busca do Google vai ligada na mesma chamada. ===== */
 let busy = false, selId = null;
@@ -415,48 +492,69 @@ function buildPrompt(q, pointId) {
   const g = guideSearch(q); ctx.guia = { progresso: g.progresso_do_jogador, perdiveis_relacionados: g.perdiveis_relacionados.slice(0, 8), pontos_sem_volta: (GUIDE.caps || []).map(c => 'Cap. ' + c.n + ': ' + c.psv) };
   if (/miss|cap[ií]tulo|ordem|hist[oó]ria/i.test(q)) ctx.guia.missoes = g.capitulos;
   return `Você é a IA do app "Leonida Explorer", guia de GTA VI (lançado em 19/11/2026). Responda em português do Brasil, direto, como um amigo que manja do jogo.
-Você responde qualquer dúvida de GTA VI. Use primeiro os DADOS DO APP (mapa e guia com fontes). O jogo saiu depois do seu treinamento: não confie na memória sobre GTA VI e não use GTA V nem rumores. Se a resposta não estiver nos DADOS DO APP (ou no vídeo/imagem enviados), diga claramente que não está no guia do app e sugira colar o link de um vídeo do YouTube sobre o assunto.
+Você responde qualquer dúvida de GTA VI. O jogo saiu depois do seu treinamento: não confie na memória sobre GTA VI.
+PESQUISA (use a busca na web sempre que a resposta não estiver nos DADOS DO APP):
+1. Primeiro os DADOS DO APP (mapa e guia com fontes).
+2. Depois guias completos publicados DEPOIS do lançamento (19/11/2026): PowerPyx, Mobalytics, GameTrek (gmtreks), Push Square, Shacknews, Playday, Vandal, wikis de GTA VI.
+3. Depois Reddit e YouTube, para descobertas novas (diga que é "uma fonte só" se nada confirmar).
+4. DESCARTE páginas de antes de 19/11/2026, rumores, "tudo o que sabemos", e qualquer coisa de GTA V.
+5. Se as fontes divergirem, diga. Se não achar, diga que não encontrou. Nunca invente.
 O app executa ações no mapa por você. Nunca invente ids: só use ids que aparecem nos DADOS DO APP.
 CATEGORIAS (chave=nome): ${Object.entries(KINDS).map(([k, v]) => k + '=' + v.pt).join('; ')}
 DISTRITOS: ${DISTN.join(', ')}
 JOGADOR: tem a Ultimate Edition; ${Object.keys(S.done).length} pontos marcados como feitos; posição marcada no mapa: ${S.here ? 'sim' : 'não'}.
 DADOS DO APP: ${JSON.stringify(ctx)}
-RESPONDA SOMENTE com JSON:
-{"resposta":"texto","titulo":"título curto","mostrar":["ids dos DADOS DO APP a destacar"],"filtro_mapa":null ou {"categorias":["chaves"],"distrito":null,"etiqueta":null,"texto":null,"perto_de":null ou "aqui" ou "id","raio":12,"nao_feitos":false,"com_codigo":false,"ultimate":false},"roteiro":null ou [{"id":"id","fazer":"o que fazer"}] ou {"usar_filtro":true,"fazer":"o que fazer em cada parada"},"video":null ou {"url":"link do YouTube","minuto":"mm:ss"}}
+RESPONDA SOMENTE com JSON (sem texto fora dele):
+{"resposta":"texto para o jogador, com os passos explicados","titulo":"título curto","lugares":[{"nome":"nome do lugar/loja/ponto como aparece no jogo","nome_en":"nome em inglês, se souber","tipo":"oficina/loja de roupa/easter egg/…","bairro":"bairro ou região, se souber","fazer":"o que fazer ali"}],"mostrar":["ids dos DADOS DO APP a destacar"],"filtro_mapa":null ou {"categorias":["chaves"],"distrito":null,"etiqueta":null,"texto":null,"perto_de":null ou "aqui" ou "id","raio":12,"nao_feitos":false,"com_codigo":false,"ultimate":false},"roteiro":null ou [{"id":"id","fazer":"o que fazer"}] ou {"usar_filtro":true,"fazer":"o que fazer em cada parada"},"video":null ou {"url":"link do YouTube","minuto":"mm:ss"}}
 - Use "filtro_mapa" quando o pedido for uma categoria ou região inteira (ex.: todos os flamingos de Vice City, lojas de armas perto de mim): o app calcula todos os pontos sozinho.
 - Use "roteiro" só se pedirem rota, ordem ou passo a passo.
+- "lugares": TODO lugar do jogo que a resposta mencionar (lojas, oficinas, pontos de easter egg…), na ordem em que o jogador deve ir. O app procura esses nomes no mapa e deixa só eles visíveis. Escreva o nome exatamente como no jogo.
 PERGUNTA: ${q}`;
 }
-async function ask(q, force, img, pointId) {
+async function ask(q, force, img, pointId, noWeb) {
   q = q.trim(); if (busy || (!q && !img)) return; if (!q) q = 'O que é isto e onde fica?';
   tab('chat'); const um = addMsg('u', q); if (img) { const im = document.createElement('img'); im.src = 'data:image/jpeg;base64,' + img; im.className = 'upimg'; um.prepend(im); }
   if (!cfg.k) { keyHelp(); return; }
-  const ck = 'qa2:' + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
+  const ck = 'qaB:' + (noWeb ? 'x:' : '') + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
   if (!force && !img) { const c = await idb.get(ck); if (c && Date.now() - c.at < 7 * 864e5) { show(c.out, q, c.at); return; } }
-  busy = true; $('#send').disabled = true; stMsg = addMsg('s', 'Pensando…');
+  busy = true; $('#send').disabled = true; stMsg = addMsg('s', noWeb ? 'Respondendo sem pesquisa…' : 'Pesquisando no Google e montando a resposta…');
   try {
-    const parts = [];
-    if (img) parts.push({ inlineData: { mimeType: 'image/jpeg', data: img } });
-    const yt = (q.match(/https:\/\/(www\.)?(youtube\.com\/watch\?v=[\w-]+|youtu\.be\/[\w-]+)/) || [])[0];
-    if (yt) parts.push({ fileData: { fileUri: yt } });
-    parts.push({ text: buildPrompt(q, pointId) + (img ? '\nO jogador mandou uma imagem (foto da TV ou print): descreva só o que dá para ver e, se for um lugar, ligue aos DADOS DO APP.' : '') });
-    status(yt ? 'Assistindo o vídeo e respondendo…' : 'Respondendo…');
-    const j = await gem({ contents: [...history.slice(-6), { role: 'user', parts }], generationConfig: { temperature: 0.3 } });
-    const txt = textOf(j); let out = parse(txt);
+    let prompt = buildPrompt(q, pointId) + (img ? '\nO jogador mandou uma imagem (foto da TV ou print): descreva só o que dá para ver e, se for um lugar, inclua em "lugares".' : '');
+    const conv = history.slice(-6).map(h => `${h.role === 'user' ? 'Jogador' : 'IA'}: ${h.text}`).join('\n');
+    if (conv) prompt = 'CONVERSA ANTERIOR:\n' + conv + '\n\n' + prompt;
+    const parts = [{ text: prompt }]; if (img) parts.push({ inline_data: { mime_type: 'image/jpeg', data: img } });
+    const body = { contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.3 } };
+    if (!noWeb) body.tools = [{ google_search: {} }];
+    const j = await gem(body);
+    const r = { text: textOf(j), sources: sourcesOf(j) };
+    let out = parse(r.text || '');
     stMsg.remove(); stMsg = null;
-    if (!out) { addMsg('a', txt || 'Não consegui montar a resposta. Tente de novo.'); return; }
+    if (!out) { addMsg('a', r.text || 'Não consegui montar a resposta. Tente de novo.'); return; }
+    // liga os lugares citados aos pontos que já existem no mapa
+    const found = [], missing = [], steps = [];
+    for (const l of out.lugares || []) {
+      const m = matchPlace(l);
+      if (m.ok) { for (const r of m.rs || [m.r]) { found.push(r.i); steps.push({ id: r.i, fazer: l.fazer || '' }); } }
+      else missing.push({ nome: l.nome, cands: (m.cands || []).map(c => c.i) });
+    }
     const fids = applyMapFilter(out.filtro_mapa);
-    out.mostrar = [...new Set([...(out.mostrar || []).filter(i => BY[i]), ...fids])];
-    if (out.roteiro && !Array.isArray(out.roteiro) && out.roteiro.usar_filtro) out.roteiro = nnOrder(fids).map(id => ({ id, fazer: out.roteiro.fazer || '' }));
-    if (out.video && out.video.url && out.roteiro && out.roteiro[0]) Object.assign(out.roteiro[0], { video: out.video.url, minuto: out.video.minuto });
-    out.fontes = [];
-    if (out.video && /^https:\/\//.test(out.video.url || '')) out.fontes.unshift({ titulo: 'Vídeo' + (out.video.minuto ? ' (' + out.video.minuto + ')' : ''), url: out.video.url });
-    delete out.filtro;
-    history.push({ role: 'user', parts: [{ text: q }] }, { role: 'model', parts: [{ text: out.resposta || '' }] });
+    out.mostrar = [...new Set([...found, ...(out.mostrar || []).filter(i => BY[i]), ...fids])];
+    if (Array.isArray(out.roteiro)) out.roteiro = out.roteiro.filter(s => BY[s.id]);
+    else if (out.roteiro && out.roteiro.usar_filtro) out.roteiro = nnOrder(fids).map(id => ({ id, fazer: out.roteiro.fazer || '' }));
+    if ((!out.roteiro || !out.roteiro.length) && steps.length > 1) out.roteiro = steps;
+    out.faltando = missing;
+    out.fontes = (r.sources || []).filter(s => /^https?:\/\//.test(s.url)).map(s => ({ titulo: s.title || s.url, url: s.url }));
+    out.soFiltro = true;
+    history.push({ role: 'user', text: q }, { role: 'model', text: out.resposta || '' });
     if (!img) await idb.set(ck, { at: Date.now(), out }); show(out, q);
   } catch (e) {
     if (stMsg) { stMsg.remove(); stMsg = null; }
-    if (e.code === 'nokey') keyHelp(); else addMsg('s', 'Deu erro: ' + (e.message || e));
+    if (e && e.code === 'nokey') { addMsg('s', e.message); keyHelp(); }
+    else if (e && e.code === 'quota') {
+      const d = addMsg('s', ''); d.innerHTML = (noWeb ? '<b>O Google recusou por limite do plano grátis.</b> Se foi o limite por minuto, espere 1 minuto. Se foi o do dia, ele volta às 5h (horário de Brasília).' : '<b>O Google recusou a pergunta com pesquisa (limite do plano grátis).</b> Pode ser o limite por minuto, o do dia (volta às 5h de Brasília) ou o bloqueio da pesquisa no plano grátis.') + '<br><span class="mute">Mensagem do Google: ' + esc(String(e.message).slice(0, 220)) + '</span>';
+      if (!noWeb) { const b = document.createElement('button'); b.className = 'btn s'; b.style.marginTop = '8px'; b.textContent = 'Perguntar sem pesquisa (só com o mapa e o guia)'; b.onclick = () => ask(q, true, img, pointId, true); d.appendChild(b); }
+    }
+    else addMsg('s', 'Deu erro: ' + ((e && e.message) || e));
   } finally { busy = false; $('#send').disabled = false; }
 }
 function show(out, q, cachedAt) {
@@ -467,16 +565,12 @@ function show(out, q, cachedAt) {
   const src = (out.fontes || []).map(f => typeof f === 'string' ? { url: f, titulo: f } : f).filter(f => f && /^https?:\/\//.test(f.url || ''));
   if (src.length) { const s = document.createElement('div'); s.className = 'src'; s.innerHTML = '<span class="mute">Fontes:</span>' + src.slice(0, 8).map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.titulo || x.url)}</a>`).join(''); d.appendChild(s); }
   const bt = document.createElement('div'); bt.className = 'btns';
-  if (out.filtro) applyFilter(out.filtro);
-  if (showIds.length) { showResults(out.titulo || 'Resultado da IA', showIds, { stay: true }); const b = document.createElement('button'); b.className = 'btn s'; b.textContent = 'Ver lista (' + showIds.length + ')'; b.onclick = () => tab('res'); bt.appendChild(b); const b2 = document.createElement('button'); b2.className = 'btn s'; b2.textContent = 'Salvar como filtro'; b2.onclick = () => saveFilter(out.titulo || 'Filtro da IA', { ids: new Set(showIds) }); bt.appendChild(b2); }
+  if (out.faltando && out.faltando.length) { const f = document.createElement('div'); f.className = 'src'; f.innerHTML = '<span class="mute">Não achei no mapa:</span>' + out.faltando.map(m => `<div>${esc(m.nome)}${m.cands.length ? ' — talvez: ' + m.cands.filter(i => BY[i]).map(i => `<button class="chip" data-open="${esc(i)}">${esc(BY[i].n)}</button>`).join(' ') : ''}</div>`).join(''); d.appendChild(f); }
+  if (showIds.length) { F.ids = new Set(showIds); F.label = out.titulo || 'Resultado da IA'; drawAll(); showResults(out.titulo || 'Resultado da IA', showIds, { stay: true }); const b0 = document.createElement('button'); b0.className = 'btn s'; b0.textContent = 'Mostrar o mapa todo de novo'; b0.onclick = () => { F.ids = null; drawAll(); hl.clearLayers(); toast('Mapa completo de novo.'); }; bt.appendChild(b0); const b = document.createElement('button'); b.className = 'btn s'; b.textContent = 'Ver lista (' + showIds.length + ')'; b.onclick = () => tab('res'); bt.appendChild(b); const b2 = document.createElement('button'); b2.className = 'btn s'; b2.textContent = 'Salvar como filtro'; b2.onclick = () => saveFilter(out.titulo || 'Filtro da IA', { ids: new Set(showIds) }); bt.appendChild(b2); }
   if (rt.length) { route = rt; renderRoute(out.titulo || 'Roteiro da IA'); const b = document.createElement('button'); b.className = 'btn s p'; b.textContent = 'Abrir roteiro (' + rt.length + ' paradas)'; b.onclick = () => tab('rot'); bt.appendChild(b); }
   if (cachedAt) { const b = document.createElement('button'); b.className = 'btn s'; b.textContent = 'Resposta guardada de ' + new Date(cachedAt).toLocaleDateString('pt-BR') + ' — perguntar de novo'; b.onclick = () => ask(q, true); bt.appendChild(b); }
   if (bt.children.length) d.appendChild(bt);
   const dropped = (out.mostrar || []).length - showIds.length; if (dropped > 0) note(dropped + ' ponto(s) citados pela IA não existem na base e foram ignorados.');
-}
-function keyHelp() {
-  const d = addMsg('s', ''); d.innerHTML = `<b>Falta a chave do Gemini.</b><br>1. Abra <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> e entre com sua conta Google.<br>2. Clique em "Create API key" e copie a chave.<br>3. Aqui no app, vá em <b>Ajustes</b>, cole a chave e clique em <b>Salvar e testar</b>.`;
-  const b = document.createElement('button'); b.className = 'btn s p'; b.style.marginTop = '8px'; b.textContent = 'Abrir Ajustes'; b.onclick = () => tab('aju'); d.appendChild(b);
 }
 let pendingImg = null;
 $('#ask').onsubmit = e => { e.preventDefault(); const q = $('#msg').value; $('#msg').value = ''; const im = pendingImg; pendingImg = null; $('#picPrev').hidden = true; ask(q, false, im); };
@@ -496,7 +590,7 @@ const SUG = ['O que eu não posso perder antes do próximo ponto sem volta?', 'O
 $('#sug').innerHTML = SUG.map(s => `<button class="chip" data-sug>${esc(s)}</button>`).join('');
 $('#sug').onclick = e => { const b = e.target.closest('[data-sug]'); if (b) ask(b.textContent); };
 
-/* ---------- voz ---------- */
+/* ---------- voz (reconhecimento de fala do Chrome) ---------- */
 (() => {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition; if (!SR) return;
   const m = $('#mic'); m.hidden = false; let rec = null;
@@ -553,27 +647,15 @@ $('#guiL').addEventListener('click', e => {
 /* ---------- ajustes ---------- */
 function renderSettings() {
   $('#kInfo').textContent = cfg.k ? 'Chave salva neste aparelho (termina em …' + cfg.k.slice(-4) + ').' : 'Nenhuma chave salva ainda.';
-  let ms = []; try { ms = JSON.parse(localStorage.getItem('lp-models') || '[]'); } catch (e) { }
-  $('#mSel').innerHTML = (ms.length ? ms : [cfg.model].filter(Boolean)).map(m => `<option ${m === cfg.model ? 'selected' : ''}>${esc(m)}</option>`).join('') || '<option value="">Salve a chave primeiro</option>';
   $('#bInfo').textContent = BASEINFO.text || '';
 }
-$('#mSel').onchange = e => { localStorage.setItem('lp-model', e.target.value); toast('Modelo: ' + e.target.value); };
-$('#kSave').onclick = async () => {
-  const v = $('#kIn').value.trim(); if (v) localStorage.setItem('lp-key', v);
-  if (!cfg.k) { $('#kMsg').textContent = 'Cole a chave na caixa primeiro.'; return; }
-  $('#kMsg').textContent = 'Conferindo a chave…'; localStorage.removeItem('lp-model');
-  try { const m = await chooseModel(); $('#kMsg').textContent = '✓ Chave aceita. Modelo: ' + m + '. Pode ir para a aba IA.'; $('#kIn').value = ''; }
-  catch (e) { $('#kMsg').textContent = '✗ ' + e.message; }
+$('#kSave').onclick = () => {
+  const v = $('#kIn').value.trim(); if (!v) { $('#kMsg').textContent = 'Cole a chave na caixa primeiro.'; return; }
+  localStorage.setItem('lp-key', v); $('#kIn').value = ''; renderSettings(); $('#kMsg').textContent = '✓ Chave salva. Pode ir para a aba IA e perguntar.';
 };
-$('#kDiag').onclick = async () => {
-  if (!cfg.k) { $('#kMsg').textContent = 'Salve a chave primeiro.'; return; }
-  $('#kMsg').textContent = 'Fazendo uma pergunta de teste ao ' + (cfg.model || 'Gemini') + '…';
-  try { const j = await gem({ contents: [{ role: 'user', parts: [{ text: 'Responda só: ok' }] }] }); $('#kMsg').textContent = '✓ A IA respondeu: "' + textOf(j).trim().slice(0, 40) + '". Está tudo funcionando.'; }
-  catch (e) { $('#kMsg').textContent = '✗ ' + e.message; }
-};
-$('#kDel').onclick = () => { localStorage.removeItem('lp-key'); localStorage.removeItem('lp-model'); localStorage.removeItem('lp-models'); renderSettings(); $('#kMsg').textContent = 'Chave apagada deste aparelho.'; };
+$('#kDel').onclick = () => { localStorage.removeItem('lp-key'); renderSettings(); $('#kMsg').textContent = 'Chave apagada deste aparelho.'; };
 $('#bUpd').onclick = async () => { $('#bInfo').textContent = 'Atualizando…'; const b = await loadBase(true); useBase(b); drawAll(); renderKinds(); renderProg(); };
-$('#bClrQA').onclick = async () => { try { indexedDB.deleteDatabase('leonida-pocket'); } catch (e) { } note('Respostas guardadas apagadas. A base será baixada de novo na próxima abertura.'); };
+$('#bClrQA').onclick = async () => { try { indexedDB.deleteDatabase('leonida-pocket'); } catch (e) { } toast('Respostas guardadas apagadas.'); };
 function renderProg() {
   const tot = {}, dn = {}; for (const r of DB) { if (r.k === 'gtadb') continue; const g = (KINDS[r.k] || {}).g; tot[g] = (tot[g] || 0) + 1; if (S.done[r.i]) dn[g] = (dn[g] || 0) + 1; }
   $('#prog').innerHTML = Object.keys(tot).map(g => { const p = Math.round(100 * (dn[g] || 0) / tot[g]); return `<div style="margin:6px 0"><div style="display:flex;justify-content:space-between"><span>${esc(g)}</span><span>${dn[g] || 0}/${tot[g]}</span></div><div class="bar"><i style="width:${p}%"></i></div></div>`; }).join('');
@@ -585,9 +667,9 @@ $('#bkI').onclick = () => { const t = $('#bkT'); if (t.style.display !== 'block'
 /* ---------- início ---------- */
 function useBase(b) {
   DB = b.recs; BY = {}; for (const r of DB) BY[r.i] = r; KINDS = b.kinds; if (b.dist) DIST = b.dist; DISTN = DIST.map(d => d.name);
-  fixNames(); countKinds();
+  fixNames(); countKinds(); if (PINS) initPins();
   const when = new Date(b.at).toLocaleString('pt-BR');
-  BASEINFO.text = (b.snapshot ? 'Base guardada no app (de ' + new Date(b.at).toLocaleDateString('pt-BR') + '), porque não deu para baixar a nova.' : b.stale ? 'Base de ' + when + ' (não deu para atualizar agora).' : 'Base atualizada em ' + when + '.') + ' ' + DB.length.toLocaleString('pt-BR') + ' pontos.';
+  BASEINFO.text = (b.bundled ? 'Base do mapa de ' + new Date(b.at).toLocaleDateString('pt-BR') + ' (nesta versão ela é atualizada quando eu republico o app).' : b.snapshot ? 'Base guardada no app (de ' + new Date(b.at).toLocaleDateString('pt-BR') + '), porque não deu para baixar a nova.' : b.stale ? 'Base de ' + when + ' (não deu para atualizar agora).' : 'Base atualizada em ' + when + '.') + ' ' + DB.length.toLocaleString('pt-BR') + ' pontos.';
   if (!F.kinds.size) F.kinds = new Set(Object.keys(KINDS).filter(k => k !== 'gtadb'));
   $('#fDist').innerHTML = '<option value="">Leonida inteira</option>' + DISTN.map(d => `<option>${esc(d)}</option>`).join('');
   renderSettings();
@@ -596,15 +678,15 @@ const T0 = Date.now();
 (async () => {
   try {
     if (location.protocol === 'file:') { $('#lmsg').innerHTML = 'Abra o app pelo arquivo <b>ABRIR</b> da pasta, não pelo index.html.'; return; }
-    if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
-    [META, PACKS, GUIDE] = await Promise.all([getJSON('data/meta.json'), getJSON('data/packs.json'), getJSON('data/guide.json')]);
+    [META, PACKS, GUIDE, PINS] = await Promise.all([getJSON('data/meta.json'), getJSON('data/packs.json'), getJSON('data/guide.json'), getJSON('data/pins.json')]);
+    PIMG.onload = () => { pinReady = true; drawAll(); if (hlIds.size) highlight([...hlIds], false); }; PIMG.src = 'pins.webp';
     DIST = await getJSON('data/districts.json');
     const b = await loadBase(false); useBase(b);
     $('#cred').innerHTML = META.meta.sources.map(s => `<p><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a> — ${esc(s.credit)}</p>`).join('');
     initMap(); drawAll(); renderKinds(); renderSaved(); renderProg(); setHere(); renderRoute(); renderGuide();
     const lw = Date.now() - T0; setTimeout(() => $('#load').remove(), Math.max(0, 1200 - lw));
-    if (!cfg.k) keyHelp(); renderAlert(true);
-    localStorage.removeItem('lp-lite'); if (cfg.model && /lite/.test(cfg.model)) localStorage.removeItem('lp-model');
+    renderAlert(true); initAI();
+    if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
   } catch (e) { $('#lmsg').textContent = 'Não consegui abrir: ' + (e.message || e); console.error(e); }
 })();
 }

@@ -5,10 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Leonida Explorer</title>
 <link rel="stylesheet" href="lib/leaflet.css">
-<link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.png">
 
 <meta name="theme-color" content="#140b2b">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -117,6 +118,7 @@ p{margin:6px 0}.mute{color:var(--mute);font-size:13.5px}
 .row{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
 .row .t{flex:1}.row b{display:block;font-weight:600;font-size:14.5px}.row small{display:block;color:var(--mute);font-size:12.5px;margin-top:1px}
 .dot{width:12px;height:12px;border-radius:50%;flex:none;border:2px solid #0006}
+.pin{display:inline-block;flex:none;background-image:url(pins.webp);background-repeat:no-repeat}
 .thumb{width:58px;height:38px;border-radius:7px;object-fit:cover;flex:none;background:var(--line)}
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:40px;border-radius:12px;background:var(--card);padding:0 14px;font-weight:600;font-size:14px;white-space:nowrap}
 .btn.p{background:var(--vc);color:#fff}.btn.s{min-height:34px;font-size:13px;padding:0 11px;border-radius:10px}
@@ -152,7 +154,7 @@ p{margin:6px 0}.mute{color:var(--mute);font-size:13.5px}
 
 <section class="view on" id="v-chat">
   <div id="thread">
-    <div class="m a">Bem-vindo ao Leonida Explorer! Pergunte do seu jeito, ou mande uma foto da tela pelo botão da câmera. Eu respondo com o mapa e o guia do app, e assisto vídeos do YouTube se você colar o link.</div>
+    <div class="m a">Bem-vindo ao Leonida Explorer! Pergunte do seu jeito, ou mande uma foto da tela pelo botão da câmera. Eu pesquiso na internet, acho os lugares no mapa e deixo só eles visíveis, na ordem certa.</div>
     <div class="sug" id="sug"></div>
   </div>
 </section>
@@ -196,7 +198,7 @@ p{margin:6px 0}.mute{color:var(--mute);font-size:13.5px}
   <p class="mute">Toque e segure no mapa para marcar onde você está. A IA usa isso para "perto de mim".</p>
   <button class="btn s" id="hereClr">Apagar posição</button>
   <h3>Backup</h3>
-  <p class="mute">O progresso fica salvo neste aparelho. Copie o backup para levar para outro.</p>
+  <p class="mute">O progresso fica salvo neste aparelho. Copie o backup para levar para outro aparelho ou trazer o que marcou na versão do Claude.</p>
   <div class="btns"><button class="btn s" id="bkC">Copiar backup</button><button class="btn s" id="bkI">Colar backup</button></div>
   <textarea id="bkT" class="in" style="display:none;height:90px;padding:8px" placeholder="Cole o backup e toque em Colar backup de novo"></textarea>
   <h3>Fontes e créditos</h3><div id="cred" class="mute"></div>
@@ -207,15 +209,15 @@ p{margin:6px 0}.mute{color:var(--mute);font-size:13.5px}
   <div class="seg" role="tablist"><button data-sub="mais">Progresso</button><button data-sub="aju" class="on">Ajustes</button></div>
   <h3>Chave do Gemini</h3>
   <p class="mute" id="kInfo"></p>
-  <p class="mute">Crie em <a class="lnk" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> → "Create API key".</p>
+  <p class="mute">Crie em <a class="lnk" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> → "Create API key". A chave fica só neste aparelho.</p>
   <input class="in" id="kIn" type="password" placeholder="Cole a chave aqui" autocomplete="off">
-  <div class="btns"><button class="btn p" id="kSave">Salvar e testar</button><button class="btn s" id="kDiag">Testar a IA</button><button class="btn s" id="kDel">Apagar</button></div>
+  <div class="btns"><button class="btn p" id="kSave">Salvar</button><button class="btn s" id="kDel">Apagar</button></div>
   <p id="kMsg" style="font-weight:600;font-size:13.5px;overflow-wrap:anywhere"></p>
-  <h3>Modelo</h3><select class="in" id="mSel" aria-label="Modelo do Gemini"></select>
-  <p class="mute">Cada pergunta é uma chamada ao Gemini. Para assuntos fora do guia, cole o link de um vídeo do YouTube na pergunta.</p>
+  <h3>Inteligência artificial</h3>
+  <p class="mute">Modelo: Gemini 2.5 Flash, uma chamada por pergunta, com pesquisa no Google ligada. A IA pesquisa na internet só em guias publicados depois do lançamento e mostra as fontes. Os lugares que ela citar ficam marcados no mapa e o resto some até você tocar em "Mostrar o mapa todo de novo".</p>
   <h3>Base do mapa</h3>
   <p class="mute" id="bInfo"></p>
-  <div class="btns"><button class="btn s" id="bUpd">Atualizar agora</button><button class="btn s" id="bClrQA">Apagar respostas guardadas</button></div>
+  <div class="btns"><button class="btn s" id="bUpd">Atualizar base agora</button><button class="btn s" id="bClrQA">Apagar respostas guardadas</button></div>
 </section>
   </div>
   <div id="picPrev" hidden><img id="picImg" alt="Foto escolhida"><span class="mute">Foto anexada</span><button type="button" class="ic" id="picX" aria-label="Tirar foto"><svg><use href="#i-x"/></svg></button></div>
@@ -229,7 +231,7 @@ p{margin:6px 0}.mute{color:var(--mute);font-size:13.5px}
 </div>
 
 <script src="lib/leaflet.js"></script>
-<script src="app.js?v=13"></script>
+<script src="app.js?v=14"></script>
 <style>
 .here{width:22px;height:22px;border-radius:50%;background:var(--teal);border:3px solid #fff;box-shadow:0 0 0 6px #19d3c555}
 #toast{position:fixed;z-index:1500;left:50%;top:calc(66px + env(safe-area-inset-top));transform:translate(-50%,-20px);opacity:0;pointer-events:none;background:#1d1140f2;border:1px solid var(--pink);color:#fff;padding:10px 14px;border-radius:14px;font-size:14px;max-width:88vw;transition:.25s}#toast.on{opacity:1;transform:translate(-50%,0)}
