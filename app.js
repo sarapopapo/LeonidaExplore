@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 20;
+const APP_VER = 21;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
 const cfg = { get k() { return localStorage.getItem('lp-key') || ''; } };
@@ -470,16 +470,28 @@ function matchPlace(l) {
 /* ===== IA em UMA chamada: o app recupera os dados localmente e manda tudo junto
    (padrão "recupera e depois gera"). A busca do Google vai ligada na mesma chamada. ===== */
 let busy = false, selId = null;
+/* busca local: singular/plural, sinônimos de jogador e peso menor para palavras que aparecem em tudo */
+const SYN = { blindad: ['carro forte', 'carros fortes', 'armored', 'stockade', 'transporte de valores', 'money truck'], 'carro forte': ['armored', 'stockade', 'money truck'], 'carro-forte': ['armored', 'stockade', 'money truck'], forte: [], oficina: ['mod shop', 'customs', 'pay n spray'], tunag: ['mod shop', 'customs'], mecanic: ['mod shop', 'customs'], cofre: ['safe', 'cofre'], arma: ['ammu', 'weapon', 'gun'], municao: ['ammu', 'ammo'], roupa: ['clothing', 'roupa'], helicoptero: ['helicopter', 'heli'], aviao: ['plane', 'airplane', 'jet'], barco: ['boat', 'marina'], moto: ['motorcycle', 'bike'], tesouro: ['treasure'], alien: ['alien', 'ufo', 'et '], extraterrestre: ['alien', 'ufo'], ovni: ['ufo', 'alien'], disco: ['ufo'], fantasma: ['ghost'], segredo: ['easter egg', 'secret'], esconderijo: ['safehouse', 'hideout'], casa: ['safehouse', 'house'], posto: ['gas station', 'posto'], hospital: ['hospital'], policia: ['police'], banco: ['bank'], assalto: ['robbery', 'heist', 'assalto'] };
+const stem = w => w.length > 4 && /es$/.test(w) && !/(ses|zes)$/.test(w) ? w.slice(0, -2) : w.length > 3 && /s$/.test(w) ? w.slice(0, -1) : w;
+let TERMN = new Map();
 function retrieve(q) {
-  const STOP = new Set(['onde', 'fica', 'ficam', 'como', 'qual', 'quais', 'que', 'tem', 'pra', 'para', 'com', 'dos', 'das', 'uma', 'um', 'meu', 'minha', 'mais', 'perto', 'quero', 'todos', 'todas', 'me', 'mostra', 'explica', 'sobre', 'isso', 'esse', 'essa', 'ponto', 'mapa', 'the', 'and', 'what', 'where']);
-  const w = nrm(q).replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(x => x.length > 2 && !STOP.has(x));
+  const STOP = new Set(['onde', 'fica', 'ficam', 'como', 'qual', 'quais', 'que', 'tem', 'pra', 'para', 'com', 'dos', 'das', 'uma', 'um', 'meu', 'minha', 'mais', 'perto', 'quero', 'todos', 'todas', 'me', 'mostra', 'explica', 'sobre', 'isso', 'esse', 'essa', 'ponto', 'pontos', 'mapa', 'marca', 'marcar', 'marque', 'achar', 'acho', 'encontrar', 'jogo', 'the', 'and', 'what', 'where']);
+  const qn = nrm(q).replace(/[^a-z0-9 -]/g, ' ');
+  const words = qn.replace(/-/g, ' ').split(/\s+/).filter(x => x.length > 2 && !STOP.has(x)).map(stem);
+  const terms = new Set(words);
+  for (const [k, v] of Object.entries(SYN)) if (qn.includes(k) || words.some(w => w.startsWith(k))) v.forEach(t => terms.add(t));
+  const T = [...terms].filter(Boolean);
+  if (!T.length) return [];
+  const hay = r => r._h || (r._h = nrm([r.n, r.ne, r.t, kname(r.k), (KINDS[r.k] || {}).en, r.r, r.a, r.c, (r.g || []).join(' '), r.d, r.de, r.w].join(' ')));
+  for (const t of T) if (!TERMN.has(t)) { let n = 0; for (const r of DB) if (hay(r).includes(t)) n++; TERMN.set(t, n); }
+  const wt = t => { const n = TERMN.get(t) || 0; return n > 400 ? .2 : n > 120 ? .6 : 1; };
   const sc = new Map();
   for (const r of DB) {
-    const nm = nrm(r.n + ' ' + (r.ne || '')), h = r._h || (r._h = nrm([r.n, r.ne, r.t, kname(r.k), (KINDS[r.k] || {}).en, r.r, r.a, r.c, (r.g || []).join(' '), r.d, r.de, r.w].join(' ')));
-    let s = 0; for (const x of w) { if (nm.includes(x)) s += 3; else if (h.includes(x)) s += 1; }
-    if (s) sc.set(r, s);
+    const nm = nrm(r.n + ' ' + (r.ne || '')), h = hay(r);
+    let s = 0; for (const x of T) { if (nm.includes(x)) s += 3 * wt(x); else if (h.includes(x)) s += wt(x); }
+    if (s >= .9) sc.set(r, s);
   }
-  return [...sc.entries()].sort((a, b) => b[1] - a[1]).slice(0, 20).map(([r]) => r);
+  return [...sc.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([r]) => r);
 }
 function applyMapFilter(f) {
   if (!f) return [];
@@ -680,7 +692,7 @@ $('#bkI').onclick = () => { const t = $('#bkT'); if (t.style.display !== 'block'
 
 /* ---------- início ---------- */
 function useBase(b) {
-  DB = b.recs; BY = {}; for (const r of DB) BY[r.i] = r; KINDS = b.kinds; if (b.dist) DIST = b.dist; DISTN = DIST.map(d => d.name);
+  DB = b.recs; TERMN = new Map(); BY = {}; for (const r of DB) BY[r.i] = r; KINDS = b.kinds; if (b.dist) DIST = b.dist; DISTN = DIST.map(d => d.name);
   fixNames(); countKinds(); if (PINS) initPins();
   const when = new Date(b.at).toLocaleString('pt-BR');
   BASEINFO.text = (b.bundled ? 'Base do mapa de ' + new Date(b.at).toLocaleDateString('pt-BR') + ' (nesta versão ela é atualizada quando eu republico o app).' : b.snapshot ? 'Base guardada no app (de ' + new Date(b.at).toLocaleDateString('pt-BR') + '), porque não deu para baixar a nova.' : b.stale ? 'Base de ' + when + ' (não deu para atualizar agora).' : 'Base atualizada em ' + when + '.') + ' ' + DB.length.toLocaleString('pt-BR') + ' pontos.';
