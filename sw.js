@@ -6,7 +6,7 @@ self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Prom
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin || /version\.json$/.test(u.pathname)) return;
-  if (/\/(tiles|shots)\/|pins\.webp$|splash\.webp$|icon\.png$|\/lib\//.test(u.pathname)) {
+  if (/\/(tiles|shots)\/|pins\.webp$|splash[^/]*\.webp$|icon\.png$|\/lib\//.test(u.pathname)) {
     e.respondWith(caches.open(V + '-m').then(c => c.match(e.request, { ignoreSearch: true }).then(r => r || fetch(e.request).then(n => { if (n.ok) c.put(e.request, n.clone()); return n; }))));
     return;
   }
