@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 21;
+const APP_VER = 22;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
 const cfg = { get k() { return localStorage.getItem('lp-key') || ''; } };
@@ -471,7 +471,7 @@ function matchPlace(l) {
    (padrão "recupera e depois gera"). A busca do Google vai ligada na mesma chamada. ===== */
 let busy = false, selId = null;
 /* busca local: singular/plural, sinônimos de jogador e peso menor para palavras que aparecem em tudo */
-const SYN = { blindad: ['carro forte', 'carros fortes', 'armored', 'stockade', 'transporte de valores', 'money truck'], 'carro forte': ['armored', 'stockade', 'money truck'], 'carro-forte': ['armored', 'stockade', 'money truck'], forte: [], oficina: ['mod shop', 'customs', 'pay n spray'], tunag: ['mod shop', 'customs'], mecanic: ['mod shop', 'customs'], cofre: ['safe', 'cofre'], arma: ['ammu', 'weapon', 'gun'], municao: ['ammu', 'ammo'], roupa: ['clothing', 'roupa'], helicoptero: ['helicopter', 'heli'], aviao: ['plane', 'airplane', 'jet'], barco: ['boat', 'marina'], moto: ['motorcycle', 'bike'], tesouro: ['treasure'], alien: ['alien', 'ufo', 'et '], extraterrestre: ['alien', 'ufo'], ovni: ['ufo', 'alien'], disco: ['ufo'], fantasma: ['ghost'], segredo: ['easter egg', 'secret'], esconderijo: ['safehouse', 'hideout'], casa: ['safehouse', 'house'], posto: ['gas station', 'posto'], hospital: ['hospital'], policia: ['police'], banco: ['bank'], assalto: ['robbery', 'heist', 'assalto'] };
+const SYN = { blindad: ['carro forte', 'carros fortes', 'armored', 'stockade', 'transporte de valores', 'money truck', 'swat', 'brigade', 'apc', 'tanque', 'tank'], 'carro forte': ['armored', 'stockade', 'money truck'], 'carro-forte': ['armored', 'stockade', 'money truck'], forte: [], oficina: ['mod shop', 'customs', 'pay n spray'], tunag: ['mod shop', 'customs'], mecanic: ['mod shop', 'customs'], cofre: ['safe', 'cofre'], arma: ['ammu', 'weapon', 'gun'], municao: ['ammu', 'ammo'], roupa: ['clothing', 'roupa'], helicoptero: ['helicopter', 'heli'], aviao: ['plane', 'airplane', 'jet'], barco: ['boat', 'marina'], moto: ['motorcycle', 'bike'], tesouro: ['treasure'], alien: ['alien', 'ufo', 'et '], extraterrestre: ['alien', 'ufo'], ovni: ['ufo', 'alien'], disco: ['ufo'], fantasma: ['ghost'], segredo: ['easter egg', 'secret'], esconderijo: ['safehouse', 'hideout'], casa: ['safehouse', 'house'], posto: ['gas station', 'posto'], hospital: ['hospital'], policia: ['police'], banco: ['bank'], assalto: ['robbery', 'heist', 'assalto'] };
 const stem = w => w.length > 4 && /es$/.test(w) && !/(ses|zes)$/.test(w) ? w.slice(0, -2) : w.length > 3 && /s$/.test(w) ? w.slice(0, -1) : w;
 let TERMN = new Map();
 function retrieve(q) {
@@ -512,35 +512,31 @@ function nnOrder(ids) { const rs = ids.map(i => BY[i]).filter(Boolean); if (!rs.
 function buildPrompt(q, pointId) {
   const cand = retrieve(q); const ctx = {};
   if (pointId && BY[pointId]) { const r = BY[pointId]; ctx.ponto_selecionado = Object.assign(brief(r), { desc: r.d, desc_en: r.de, dica: r.cl, endereco_real: r.ra }); ctx.perto_do_ponto = nearby(r.x, r.y, 6, null, 15).filter(x => x.id !== r.i); }
-  if (S.here) ctx.perto_do_jogador = nearby(S.here.x, S.here.y, 8, null, 20);
+  if (S.here && /perto|aqui|proxim|redor|onde estou/i.test(nrm(q))) ctx.perto_do_jogador = nearby(S.here.x, S.here.y, 8, null, 20);
   if (cand.length) ctx.pontos_relacionados = cand.map(brief);
   const g = guideSearch(q); ctx.guia = { progresso: g.progresso_do_jogador, perdiveis_relacionados: g.perdiveis_relacionados.slice(0, 8), pontos_sem_volta: (GUIDE.caps || []).map(c => 'Cap. ' + c.n + ': ' + c.psv) };
   if (/miss|cap[ií]tulo|ordem|hist[oó]ria/i.test(q)) ctx.guia.missoes = g.capitulos;
-  return `Você é a IA do app "Leonida Explorer", guia de GTA VI (lançado em 19/11/2026). Responda em português do Brasil, direto, como um amigo que manja do jogo.
-Você responde qualquer dúvida de GTA VI. O jogo saiu depois do seu treinamento: não confie na memória sobre GTA VI.
-PESQUISA: nesta versão você NÃO tem acesso à internet. Responda com os DADOS DO APP. Se a resposta não estiver lá, diga claramente que não tem certeza e que a versão do app no Claude pesquisa na internet. As regras abaixo valem para o que você souber:
-1. Primeiro os DADOS DO APP (mapa e guia com fontes).
-2. Depois guias completos publicados DEPOIS do lançamento (19/11/2026): PowerPyx, Mobalytics, GameTrek (gmtreks), Push Square, Shacknews, Playday, Vandal, wikis de GTA VI.
-3. Depois Reddit e YouTube, para descobertas novas (diga que é "uma fonte só" se nada confirmar).
-4. DESCARTE páginas de antes de 19/11/2026, rumores, "tudo o que sabemos", e qualquer coisa de GTA V.
-5. Se as fontes divergirem, diga. Se não achar, diga que não encontrou. Nunca invente.
-O app executa ações no mapa por você. Nunca invente ids: só use ids que aparecem nos DADOS DO APP.
+  return `Você é a IA do app "Leonida Explorer", guia de GTA VI. Responda em português do Brasil, curto e direto, como um amigo que manja do jogo.
+REGRAS (obrigatórias):
+1. Você NÃO tem internet e NÃO conhece GTA VI de memória. Use SOMENTE os DADOS DO APP abaixo. Nunca cite guias, sites, vídeos ou "a galera": você não leu nenhum.
+2. "pontos_relacionados" são os pontos do mapa que o app achou para esta pergunta. Leia nome, tipo e descrição de cada um e escolha os que respondem ao pedido (ex.: "carro blindado" = carro-forte, Stockade, veículo da SWAT, tanque). Coloque os ids escolhidos em "mostrar" e explique cada um em "resposta".
+3. Ignore pontos que não têm a ver com o pedido, mesmo que estejam perto do jogador. Só use "perto_do_jogador" se o pedido falar de perto/aqui.
+4. Se nenhum ponto dos DADOS DO APP servir, diga em uma frase que o mapa do app não tem isso e que a versão do Claude pesquisa na internet. Não invente nada.
+5. Ids: copie exatamente dos DADOS DO APP. Nunca invente ids.
 CATEGORIAS (chave=nome): ${Object.entries(KINDS).map(([k, v]) => k + '=' + v.pt).join('; ')}
 DISTRITOS: ${DISTN.join(', ')}
-JOGADOR: tem a Ultimate Edition; ${Object.keys(S.done).length} pontos marcados como feitos; posição marcada no mapa: ${S.here ? 'sim' : 'não'}.
 DADOS DO APP: ${JSON.stringify(ctx)}
-RESPONDA SOMENTE com JSON (sem texto fora dele):
-{"resposta":"texto para o jogador, com os passos explicados","titulo":"título curto","lugares":[{"nome":"nome do lugar/loja/ponto como aparece no jogo","nome_en":"nome em inglês, se souber","tipo":"oficina/loja de roupa/easter egg/…","bairro":"bairro ou região, se souber","fazer":"o que fazer ali"}],"mostrar":["ids dos DADOS DO APP a destacar"],"filtro_mapa":null ou {"categorias":["chaves"],"distrito":null,"etiqueta":null,"texto":null,"perto_de":null ou "aqui" ou "id","raio":12,"nao_feitos":false,"com_codigo":false,"ultimate":false},"roteiro":null ou [{"id":"id","fazer":"o que fazer"}] ou {"usar_filtro":true,"fazer":"o que fazer em cada parada"},"video":null ou {"url":"link do YouTube","minuto":"mm:ss"}}
-- Use "filtro_mapa" quando o pedido for uma categoria ou região inteira (ex.: todos os flamingos de Vice City, lojas de armas perto de mim): o app calcula todos os pontos sozinho.
-- Use "roteiro" só se pedirem rota, ordem ou passo a passo.
-- "lugares": TODO lugar do jogo que a resposta mencionar (lojas, oficinas, pontos de easter egg…), na ordem em que o jogador deve ir. O app procura esses nomes no mapa e deixa só eles visíveis. Escreva o nome exatamente como no jogo.
+RESPONDA SOMENTE com este JSON, sem texto fora dele:
+{"resposta":"texto para o jogador","titulo":"título curto","mostrar":["ids escolhidos"],"filtro_mapa":null ou {"categorias":["chaves"],"distrito":null,"etiqueta":null,"texto":null,"perto_de":null ou "aqui" ou "id","raio":12,"nao_feitos":false,"com_codigo":false,"ultimate":false},"roteiro":null ou [{"id":"id","fazer":"o que fazer"}]}
+- "filtro_mapa": só quando o pedido for uma categoria inteira (ex.: todos os flamingos de Vice City); o app calcula os pontos sozinho.
+- "roteiro": só se pedirem rota, ordem ou passo a passo.
 PERGUNTA: ${q}`;
 }
 async function ask(q, force, img, pointId) {
   q = q.trim(); if (busy || (!q && !img)) return; if (!q) q = 'O que é isto e onde fica?';
   tab('chat'); const um = addMsg('u', q); if (img) { const im = document.createElement('img'); im.src = 'data:image/jpeg;base64,' + img; im.className = 'upimg'; um.prepend(im); }
   if (!cfg.k) { keyHelp(); return; }
-  const ck = 'qaB:' + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
+  const ck = 'qb22:' + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
   if (!force && !img) { const c = await idb.get(ck); if (c && Date.now() - c.at < 7 * 864e5) { show(c.out, q, c.at); return; } }
   busy = true; $('#send').disabled = true; stMsg = addMsg('s', 'Respondendo com o mapa e o guia…');
   try {
