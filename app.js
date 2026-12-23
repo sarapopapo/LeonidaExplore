@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 15;
+const APP_VER = 16;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
 const MODEL = 'gemini-2.5-flash';
@@ -620,13 +620,17 @@ function renderAlert(toChat) {
   el.innerHTML = `<b>⚠ Atenção: a próxima missão, ${esc(al.missao)}, é um PONTO SEM VOLTA.</b><p>${al.falta.length ? 'Ainda faltam ' + al.falta.length + ' perdíveis antes dela:' : 'Você marcou todos os perdíveis antes dela. Faça um save manual em outro espaço antes de começar.'}</p>${al.falta.length ? '<ul>' + al.falta.map(([p]) => `<li>${esc(p.nome)}</li>`).join('') + '</ul><p>Faça também um save manual em outro espaço antes de começar.</p>' : ''}`;
   if (toChat) note('⚠ Próxima missão: ' + al.missao + ' — PONTO SEM VOLTA.' + (al.falta.length ? ' Faltam ' + al.falta.length + ' perdíveis (veja a aba Guia).' : ' Faça um save manual antes.'));
 }
+/* capítulos abertos e posição da rolagem ficam como estavam ao marcar algo */
+let gOpen = null;
+const scrollBox = el => { for (let e = el; e; e = e.parentElement) { const o = getComputedStyle(e).overflowY; if ((o === 'auto' || o === 'scroll') && e.scrollHeight > e.clientHeight) return e; } return null; };
+$('#guiL').addEventListener('toggle', e => { const d = e.target.closest && e.target.closest('details[data-cap]'); if (!d) return; if (!gOpen) gOpen = new Set(); if (d.open) gOpen.add(+d.dataset.cap); else gOpen.delete(+d.dataset.cap); }, true);
 function renderGuide() {
-  if (!GUIDE.caps) return; const SA = GUIDE.fontes_all || {}; const nx = nextMission();
+  if (!GUIDE.caps) return; const sb = scrollBox($('#guiL')), sTop = sb ? sb.scrollTop : 0; const SA = GUIDE.fontes_all || {}; const nx = nextMission();
   $('#guiProg').textContent = nx ? `Você está no Capítulo ${nx.c.n} (${nx.c.nome}). Próxima missão: ${nx.m.nome}.` : (Object.keys(S.mis).length ? 'História concluída!' : 'Marque as missões que já fez para o app saber onde você está e avisar antes dos pontos sem volta.');
   $('#guiL').innerHTML = GUIDE.caps.map(c => {
     const feitas = c.missoes.filter((m, j) => S.mis[c.n + ':' + j]).length;
     const pers = (GUIDE.perd || []).map((p, i) => [p, i]).filter(([p]) => p.cap === c.n || (c.n === 1 && p.cap === 0));
-    return `<details class="grp" ${nx && nx.c.n === c.n ? 'open' : ''}><summary>Capítulo ${c.n} — ${esc(c.nome)} (${feitas}/${c.missoes.length})</summary>
+    return `<details class="grp" data-cap="${c.n}" ${(gOpen ? gOpen.has(c.n) : nx && nx.c.n === c.n) ? 'open' : ''}><summary>Capítulo ${c.n} — ${esc(c.nome)} (${feitas}/${c.missoes.length})</summary>
     <p class="psv"><b>Ponto sem volta:</b> ${esc(c.psv)}</p>
     <h3>Perdíveis antes do ponto sem volta</h3>
     ${pers.map(([p, i]) => `<div class="row"><div class="t"><b>${esc(p.nome)}</b><small>${esc(p.como)}</small>${p.div ? `<small class="divg">Divergência: ${esc(p.div)}</small>` : ''}<small>${p.fontes.map(f => SA[f]).filter(Boolean).map(s => `<a href="${esc(s.u)}" target="_blank" rel="noopener">${esc(s.t)}</a>`).join(' · ')}</small><button class="lnk" data-askp="${i}">Como faço? Ver no mapa →</button></div><button class="chk${S.per[i] ? ' on' : ''}" data-per="${i}" aria-label="Feito">${S.per[i] ? '✓' : ''}</button></div>`).join('')}
@@ -634,6 +638,7 @@ function renderGuide() {
     ${c.missoes.map((m, j) => `<div class="row"><span class="numL">${j + 1}</span><div class="t"><b>${esc(m.nome)}</b>${m.nota ? `<small>${esc(m.nota)}</small>` : ''}<button class="lnk" data-askm="${c.n}:${j}">Detonado →</button></div><button class="chk${S.mis[c.n + ':' + j] ? ' on' : ''}" data-mis="${c.n}:${j}" aria-label="Feita">${S.mis[c.n + ':' + j] ? '✓' : ''}</button></div>`).join('')}
     </details>`;
   }).join('');
+  if (sb) sb.scrollTop = sTop;
   renderAlert(false);
 }
 $('#guiL').addEventListener('click', e => {
