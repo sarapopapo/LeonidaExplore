@@ -41,10 +41,10 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 </svg>
 
 <style>
-#load{position:fixed;inset:0;z-index:2000;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;text-align:center;padding:24px 24px calc(40px + env(safe-area-inset-bottom));background:linear-gradient(180deg,#bc1ab9 0%,#bc1ab9 30%,#f85794 70%,#f85794 100%);overflow:hidden}
-#splash{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);width:min(144vw,1100px);max-width:none;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 18%,#000 82%,transparent 100%);mask-image:linear-gradient(180deg,transparent 0,#000 18%,#000 82%,transparent 100%)}
+#load{position:fixed;inset:0;z-index:2000;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;text-align:center;padding:24px 24px calc(40px + env(safe-area-inset-bottom));background:linear-gradient(180deg,#8e08aa 0%,#8e08aa 35%,#9c07b1 100%);overflow:hidden}
+#splash{position:absolute;left:50%;bottom:0;transform:translateX(-50%);width:160vw;height:auto;max-width:none;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 12%);mask-image:linear-gradient(180deg,transparent 0,#000 12%)}
 #load>div{position:relative}
-@media(min-aspect-ratio:4/3){#splash{width:100vw;height:100vh;object-fit:cover;top:50%;-webkit-mask-image:none;mask-image:none}}
+@media(min-aspect-ratio:4/3){#splash{width:100vw;height:100vh;object-fit:cover;-webkit-mask-image:none;mask-image:none}}
 #load h1{font:400 68px/.88 'Bebas Neue',Impact,sans-serif;margin:0 0 8px;letter-spacing:2px;color:#fff;text-shadow:0 0 18px #ff2e88,0 0 40px #8a3ffc}
 #load h1 span{display:block;color:#ffd36b}
 #load p{color:#fff;margin:4px 0;opacity:.9}
@@ -231,7 +231,7 @@ p{margin:6px 0}.mute{color:var(--mute);font-size:13.5px}
 </div>
 
 <script src="lib/leaflet.js"></script>
-<script src="app.js?v=14"></script>
+<script src="app.js?v=15"></script>
 <style>
 .here{width:22px;height:22px;border-radius:50%;background:var(--teal);border:3px solid #fff;box-shadow:0 0 0 6px #19d3c555}
 #toast{position:fixed;z-index:1500;left:50%;top:calc(66px + env(safe-area-inset-top));transform:translate(-50%,-20px);opacity:0;pointer-events:none;background:#1d1140f2;border:1px solid var(--pink);color:#fff;padding:10px 14px;border-radius:14px;font-size:14px;max-width:88vw;transition:.25s}#toast.on{opacity:1;transform:translate(-50%,0)}
