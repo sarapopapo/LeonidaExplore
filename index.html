@@ -152,7 +152,7 @@ p{margin:6px 0}.mute{color:var(--mute);font-size:13.5px}
 
 <section class="view on" id="v-chat">
   <div id="thread">
-    <div class="m a">Bem-vindo ao Leonida Explorer! Pergunte do seu jeito, ou mande uma foto da tela pelo botão da câmera. Eu procuro no mapa, no guia, no Google e em vídeos do YouTube.</div>
+    <div class="m a">Bem-vindo ao Leonida Explorer! Pergunte do seu jeito, ou mande uma foto da tela pelo botão da câmera. Eu respondo com o mapa e o guia do app, e assisto vídeos do YouTube se você colar o link.</div>
     <div class="sug" id="sug"></div>
   </div>
 </section>
@@ -209,10 +209,10 @@ p{margin:6px 0}.mute{color:var(--mute);font-size:13.5px}
   <p class="mute" id="kInfo"></p>
   <p class="mute">Crie em <a class="lnk" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> → "Create API key".</p>
   <input class="in" id="kIn" type="password" placeholder="Cole a chave aqui" autocomplete="off">
-  <div class="btns"><button class="btn p" id="kSave">Salvar e testar</button><button class="btn s" id="kDiag">Diagnóstico</button><button class="btn s" id="kDel">Apagar</button></div>
+  <div class="btns"><button class="btn p" id="kSave">Salvar e testar</button><button class="btn s" id="kDiag">Testar a IA</button><button class="btn s" id="kDel">Apagar</button></div>
   <p id="kMsg" style="font-weight:600;font-size:13.5px;overflow-wrap:anywhere"></p>
-  <p class="mute" id="mInfo"></p>
-  <p class="mute">Cada pergunta usa uma única chamada ao Gemini, já com a busca do Google.</p><input type="checkbox" id="chk" hidden>
+  <h3>Modelo</h3><select class="in" id="mSel" aria-label="Modelo do Gemini"></select>
+  <p class="mute">Cada pergunta é uma chamada ao Gemini. Para assuntos fora do guia, cole o link de um vídeo do YouTube na pergunta.</p>
   <h3>Base do mapa</h3>
   <p class="mute" id="bInfo"></p>
   <div class="btns"><button class="btn s" id="bUpd">Atualizar agora</button><button class="btn s" id="bClrQA">Apagar respostas guardadas</button></div>
@@ -229,7 +229,7 @@ p{margin:6px 0}.mute{color:var(--mute);font-size:13.5px}
 </div>
 
 <script src="lib/leaflet.js"></script>
-<script src="app.js?v=12"></script>
+<script src="app.js?v=13"></script>
 <style>
 .here{width:22px;height:22px;border-radius:50%;background:var(--teal);border:3px solid #fff;box-shadow:0 0 0 6px #19d3c555}
 #toast{position:fixed;z-index:1500;left:50%;top:calc(66px + env(safe-area-inset-top));transform:translate(-50%,-20px);opacity:0;pointer-events:none;background:#1d1140f2;border:1px solid var(--pink);color:#fff;padding:10px 14px;border-radius:14px;font-size:14px;max-width:88vw;transition:.25s}#toast.on{opacity:1;transform:translate(-50%,0)}
