@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 26;
+const APP_VER = 27;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
 const cfg = { get k() { return localStorage.getItem('lp-key') || ''; } };
@@ -463,7 +463,9 @@ function matchPlace(l) {
     // empate: o mesmo lugar vindo de duas bases (pontos colados) vira um só; filiais diferentes aparecem todas
     const tied = scored.filter(x => x[1] === best[1]).map(x => x[0]).sort((a, b) => (SRC_RANK[a.src] ?? 9) - (SRC_RANK[b.src] ?? 9));
     const uniq = []; for (const r of tied) if (!uniq.some(u => Math.hypot(u.x - r.x, u.y - r.y) < 6)) uniq.push(r);
-    if (uniq.length === 1 || bairro || uniq.length <= 8) return { ok: true, r: uniq[0], rs: uniq.slice(0, 8) };
+    if (uniq.length === 1 || bairro) return { ok: true, r: uniq[0], rs: [uniq[0]] };
+    // várias filiais só quando todas têm exatamente o nome pedido (ex.: uma rede de lojas)
+    const want = nrm(l.nome || ''); if (uniq.length <= 8 && uniq.every(r => nrm(r.n) === want || nrm(r.ne || '') === want)) return { ok: true, r: uniq[0], rs: uniq };
   }
   return { ok: false, cands: scored.slice(0, 3).map(x => x[0]) };
 }
@@ -528,7 +530,7 @@ REGRAS (obrigatórias):
 1. Você NÃO conhece GTA VI de memória. Use SOMENTE os DADOS DO APP${fase === 'wiki' ? ' e o TEXTO DA WIKI' : fase === 'video' ? ' e o VÍDEO' : ''}. Nunca cite guias, sites ou vídeos que não estão aqui.
 2. "pontos_relacionados" são os pontos do mapa que o app achou para esta pergunta. Escolha os que respondem ao pedido, coloque os ids em "mostrar" e explique cada um em "resposta".
 3. Ignore pontos que não têm a ver com o pedido, mesmo que estejam perto do jogador.
-4. Em "lugares", liste os lugares do jogo que a sua resposta citar (nome exato do jogo, em inglês se souber), na ordem em que o jogador deve ir: o app acha esses nomes no mapa.
+4. Em "lugares", liste só os itens/lugares que o jogador pediu e que NÃO estão em "pontos_relacionados" (nome exato do jogo). Nunca liste prédios, gangues ou bairros citados só para explicar onde fica algo.
 5. Ids: copie exatamente dos DADOS DO APP. Nunca invente ids nem fatos.
 ${passo}
 CATEGORIAS (chave=nome): ${Object.entries(KINDS).map(([k, v]) => k + '=' + v.pt).join('; ')}
@@ -572,7 +574,7 @@ async function ask(q, force, img, pointId) {
   q = q.trim(); if (busy || (!q && !img)) return; if (!q) q = 'O que é isto e onde fica?';
   tab('chat'); const um = addMsg('u', q); if (img) { const im = document.createElement('img'); im.src = 'data:image/jpeg;base64,' + img; im.className = 'upimg'; um.prepend(im); }
   if (!cfg.k) { keyHelp(); return; }
-  const ck = 'qb24:' + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
+  const ck = 'qb27:' + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
   if (!force && !img) { const c = await idb.get(ck); if (c && Date.now() - c.at < 7 * 864e5) { show(c.out, q, c.at); return; } }
   busy = true; $('#send').disabled = true; stMsg = addMsg('s', 'Procurando no mapa e no guia…');
   try {
@@ -620,10 +622,12 @@ async function ask(q, force, img, pointId) {
       else missing.push({ nome: l.nome, cands: (m.cands || []).map(c => c.i) });
     }
     const fids = applyMapFilter(out.filtro_mapa);
-    out.mostrar = [...new Set([...found, ...(out.mostrar || []).filter(i => BY[i]), ...fids])];
+    // prioridade: ids que a IA escolheu nos dados do app > nomes achados no mapa > filtro de categoria
+    const picked = (out.mostrar || []).filter(i => BY[i]);
+    out.mostrar = picked.length ? [...new Set(picked)] : found.length ? [...new Set(found)] : fids;
     if (Array.isArray(out.roteiro)) out.roteiro = out.roteiro.filter(s => BY[s.id]);
     else if (out.roteiro && out.roteiro.usar_filtro) out.roteiro = nnOrder(fids).map(id => ({ id, fazer: out.roteiro.fazer || '' }));
-    out.faltando = missing;
+    out.faltando = picked.length ? [] : missing; // se a IA já escolheu os pontos, não lista nomes soltos
     out.fontes = (r.sources || []).filter(s => /^https?:\/\//.test(s.url)).map(s => ({ titulo: s.title || s.url, url: s.url }));
     for (const id of out.mostrar || []) for (const u of (BY[id] && BY[id].fx) || []) if (!out.fontes.some(f => f.url === u)) out.fontes.push({ titulo: u.replace(/^https?:\/\/(www\.)?/, '').split('/')[0], url: u });
     out.soFiltro = true;
