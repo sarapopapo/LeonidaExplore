@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 25;
+const APP_VER = 26;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
 const cfg = { get k() { return localStorage.getItem('lp-key') || ''; } };
@@ -537,7 +537,8 @@ DADOS DO APP: ${JSON.stringify(ctx)}${extra}
 RESPONDA SOMENTE com este JSON, sem texto fora dele:
 {"resposta":"texto para o jogador","titulo":"título curto","mostrar":["ids"],"lugares":[{"nome":"nome no jogo","nome_en":"nome em inglês","tipo":"tipo de lugar","bairro":"bairro, se souber","fazer":"o que fazer ali"}],"filtro_mapa":null ou {"categorias":["chaves"],"distrito":null,"etiqueta":null,"texto":null,"perto_de":null ou "aqui" ou "id","raio":12,"nao_feitos":false,"com_codigo":false,"ultimate":false},"roteiro":null ou [{"id":"id","fazer":"o que fazer"}],"precisa_pesquisar":false,"busca_en":"","nao_achou":false}
 - "filtro_mapa": só quando o pedido for uma categoria inteira (ex.: todos os flamingos de Vice City).
-- "roteiro": só se pedirem rota, ordem ou passo a passo.
+- "roteiro" (marcadores numerados) SÓ para um processo de vários passos em ordem (ex.: os passos do portal do tempo) ou se o jogador pedir rota. Para "marca/mostra X" use só "mostrar" ou "filtro_mapa".
+- Se o jogador pedir para limpar/tirar/apagar as marcações do mapa, ponha "limpar_mapa": true.
 PERGUNTA: ${q}`;
 }
 /* ---------- busca comum: wiki do GTA (grátis, sem chave) ---------- */
@@ -622,7 +623,6 @@ async function ask(q, force, img, pointId) {
     out.mostrar = [...new Set([...found, ...(out.mostrar || []).filter(i => BY[i]), ...fids])];
     if (Array.isArray(out.roteiro)) out.roteiro = out.roteiro.filter(s => BY[s.id]);
     else if (out.roteiro && out.roteiro.usar_filtro) out.roteiro = nnOrder(fids).map(id => ({ id, fazer: out.roteiro.fazer || '' }));
-    if ((!out.roteiro || !out.roteiro.length) && steps.length > 1) out.roteiro = steps;
     out.faltando = missing;
     out.fontes = (r.sources || []).filter(s => /^https?:\/\//.test(s.url)).map(s => ({ titulo: s.title || s.url, url: s.url }));
     for (const id of out.mostrar || []) for (const u of (BY[id] && BY[id].fx) || []) if (!out.fontes.some(f => f.url === u)) out.fontes.push({ titulo: u.replace(/^https?:\/\/(www\.)?/, '').split('/')[0], url: u });
@@ -636,8 +636,12 @@ async function ask(q, force, img, pointId) {
     else addMsg('s', 'Deu erro: ' + ((e && e.message) || e));
   } finally { busy = false; $('#send').disabled = false; }
 }
+let routeAI = false;
+function clearMap() { F.ids = null; hl.clearLayers(); hlIds = new Set(); if (routeAI) { route = []; routeAI = false; renderRoute(); } drawAll(); }
 function show(out, q, cachedAt) {
   const valid = a => (a || []).filter(i => BY[i]);
+  if (routeAI) { route = []; routeAI = false; renderRoute(); }
+  if (out.limpar_mapa || /^(limpa|tira|remove|apaga|desmarca)\b.*(marca|mapa|ponto|filtro)/.test(nrm(q || ''))) { clearMap(); addMsg('a', out.resposta || 'Pronto, limpei o mapa.'); return; }
   const showIds = valid(out.mostrar), rt = (out.roteiro || []).filter(s => BY[s.id]);
   const d = addMsg('a', out.resposta || '');
   if (showIds.length) { const c = document.createElement('div'); c.className = 'chips'; c.innerHTML = showIds.slice(0, 12).map(i => `<button class="chip" data-open="${esc(i)}">${esc(BY[i].n)}</button>`).join('') + (showIds.length > 12 ? `<button class="chip" data-all="1">+${showIds.length - 12} no mapa</button>` : ''); d.appendChild(c); c.addEventListener('click', e => { if (e.target.closest('[data-all]')) showResults(out.titulo || 'Resultado da IA', showIds); }); }
@@ -645,8 +649,8 @@ function show(out, q, cachedAt) {
   if (src.length) { const s = document.createElement('div'); s.className = 'src'; s.innerHTML = '<span class="mute">Fontes:</span>' + src.slice(0, 8).map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.titulo || x.url)}</a>`).join(''); d.appendChild(s); }
   const bt = document.createElement('div'); bt.className = 'btns';
   if (out.faltando && out.faltando.length) { const f = document.createElement('div'); f.className = 'src'; f.innerHTML = '<span class="mute">Não achei no mapa:</span>' + out.faltando.map(m => `<div>${esc(m.nome)}${m.cands.length ? ' — talvez: ' + m.cands.filter(i => BY[i]).map(i => `<button class="chip" data-open="${esc(i)}">${esc(BY[i].n)}</button>`).join(' ') : ''}</div>`).join(''); d.appendChild(f); }
-  if (showIds.length) { F.ids = new Set(showIds); F.label = out.titulo || 'Resultado da IA'; drawAll(); showResults(out.titulo || 'Resultado da IA', showIds, { stay: true }); const b0 = document.createElement('button'); b0.className = 'btn s'; b0.textContent = 'Mostrar o mapa todo de novo'; b0.onclick = () => { F.ids = null; drawAll(); hl.clearLayers(); toast('Mapa completo de novo.'); }; bt.appendChild(b0); const b = document.createElement('button'); b.className = 'btn s'; b.textContent = 'Ver lista (' + showIds.length + ')'; b.onclick = () => tab('res'); bt.appendChild(b); const b2 = document.createElement('button'); b2.className = 'btn s'; b2.textContent = 'Salvar como filtro'; b2.onclick = () => saveFilter(out.titulo || 'Filtro da IA', { ids: new Set(showIds) }); bt.appendChild(b2); }
-  if (rt.length) { route = rt; renderRoute(out.titulo || 'Roteiro da IA'); const b = document.createElement('button'); b.className = 'btn s p'; b.textContent = 'Abrir roteiro (' + rt.length + ' paradas)'; b.onclick = () => tab('rot'); bt.appendChild(b); }
+  if (showIds.length) { F.ids = new Set(showIds); F.label = out.titulo || 'Resultado da IA'; drawAll(); showResults(out.titulo || 'Resultado da IA', showIds, { stay: true }); const b0 = document.createElement('button'); b0.className = 'btn s'; b0.textContent = 'Mostrar o mapa todo de novo'; b0.onclick = () => { clearMap(); toast('Mapa completo de novo.'); }; bt.appendChild(b0); const b = document.createElement('button'); b.className = 'btn s'; b.textContent = 'Ver lista (' + showIds.length + ')'; b.onclick = () => tab('res'); bt.appendChild(b); const b2 = document.createElement('button'); b2.className = 'btn s'; b2.textContent = 'Salvar como filtro'; b2.onclick = () => saveFilter(out.titulo || 'Filtro da IA', { ids: new Set(showIds) }); bt.appendChild(b2); }
+  if (rt.length) { route = rt; routeAI = true; renderRoute(out.titulo || 'Roteiro da IA'); const b = document.createElement('button'); b.className = 'btn s p'; b.textContent = 'Abrir roteiro (' + rt.length + ' paradas)'; b.onclick = () => tab('rot'); bt.appendChild(b); }
   if (cachedAt) { const b = document.createElement('button'); b.className = 'btn s'; b.textContent = 'Resposta guardada de ' + new Date(cachedAt).toLocaleDateString('pt-BR') + ' — perguntar de novo'; b.onclick = () => ask(q, true); bt.appendChild(b); }
   if (bt.children.length) d.appendChild(bt);
   const dropped = (out.mostrar || []).length - showIds.length; if (dropped > 0) note(dropped + ' ponto(s) citados pela IA não existem na base e foram ignorados.');
