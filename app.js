@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 30;
+const APP_VER = 31;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
 const cfg = { get k() { return localStorage.getItem('lp-key') || ''; } };
@@ -604,30 +604,81 @@ const YT_HELP = { ytoff: 'Para eu poder assistir tutoriais do YouTube, falta lig
 
 /* ---------- tutoriais verificados (data/tags.json): passos, ids e códigos conferidos em guias; respondem sem gastar IA ---------- */
 const TUTQ = /tutorial|passo a passo|como (eu )?(faco|libero|desbloqueio|comeco|inicio|completo|termino|consigo|pego|acho|encontro|abro)|missao secreta|missoes secretas|easter egg|segredo|missao do|missao da/;
-function findTutorial(q) { if (!TAGS || !TAGS.tutoriais) return null; const n = nrm(q); return TAGS.tutoriais.find(t => t.termos.some(x => n.includes(nrm(x)))) || null; }
-function tutorialOut(t) {
-  const ps = t.passos.filter(x => BY[x.id]);
-  return { titulo: t.nome, resposta: (t.aviso ? t.aviso + '\n\n' : '') + ps.map((x, n) => (n + 1) + '. ' + BY[x.id].n + ': ' + x.fazer).join('\n\n'),
-    mostrar: ps.map(x => x.id), roteiro: ps.map(x => ({ id: x.id, fazer: x.fazer })), fontes: (t.fontes || []).map(u => ({ titulo: u.replace(/^https?:\/\/(www\.)?/, '').split('/')[0], url: u })), faltando: [], soFiltro: true };
+/* ---------- TUTORIAL: pesquisa o tutorial → lista os lugares de cada passo → confere cada lugar no mapa do app → marca → escreve o tutorial ---------- */
+function buildTutPrompt(q, src) {
+  const cand = retrieve(q).map(brief);
+  const fonte = src.wiki ? `TUTORIAL ACHADO NA WIKI DO GTA (o app buscou agora; a wiki cobre todos os GTAs: use SÓ o que for de GTA VI):\n${src.wiki.map(w => '### ' + w.titulo + ' (' + w.url + ')\n' + w.texto).join('\n\n')}`
+    : src.video ? `TUTORIAL EM VÍDEO DO YOUTUBE (anexado): "${src.video.titulo}" de ${src.video.canal}. Assista e use o que ele mostra.`
+    : `PESQUISE O TUTORIAL NA INTERNET agora. Use só guias publicados depois de 19/11/2026 (lançamento): PowerPyx, GTABase, Mobalytics, VGC, Shacknews, games.gg, wikis. Descarte rumores e GTA V.`;
+  return `Você é a IA do app "Leonida Explorer", guia de GTA VI. O jogador pediu um TUTORIAL. Faça nesta ordem:
+1. Leia o tutorial da fonte abaixo. Não use memória: GTA VI saiu em 19/11/2026 e você não o conhece.
+2. Separe os passos, na ordem do tutorial. Para cada passo, anote o LUGAR do jogo onde ele acontece (nome exato como no tutorial, em inglês se estiver em inglês).
+3. Confira cada lugar nos PONTOS DO MAPA abaixo: se um ponto é esse lugar (confirme pela descrição, não só pelo nome), ponha o id dele no passo. Se nenhum ponto confirmar, deixe "id" vazio: o app procura o nome no mapa inteiro.
+4. Escreva o tutorial completo em português do Brasil, numerado: onde ir, o que fazer, com quem falar, códigos, senhas, itens e recompensas, como no tutorial. Nada inventado.
+Se a fonte não tiver esse tutorial, ponha "nao_achou": true.
+${fonte}
+PONTOS DO MAPA (do app): ${JSON.stringify(cand)}
+RESPONDA SOMENTE com este JSON:
+{"titulo":"nome da missão/segredo","resposta":"tutorial completo, numerado","passos":[{"n":1,"lugar":"nome do lugar","lugar_en":"nome em inglês","bairro":"bairro/região","tipo":"tipo de lugar","id":"id do ponto ou vazio","fazer":"o que fazer neste passo, curto"}],"nao_achou":false}
+PEDIDO DO JOGADOR: ${q}`;
+}
+// liga os passos do tutorial aos pontos do mapa, na ordem do tutorial
+function tutLink(out) {
+  const steps = [], miss = [];
+  for (const ps of out.passos || []) {
+    let r = ps.id && BY[ps.id] ? BY[ps.id] : null;
+    if (!r && (ps.lugar || ps.lugar_en)) { const m = matchPlace({ nome: ps.lugar || ps.lugar_en, nome_en: ps.lugar_en, bairro: ps.bairro, tipo: ps.tipo }); if (m.ok) r = m.r; }
+    if (r) { if (!steps.some(x => x.id === r.i)) steps.push({ id: r.i, fazer: ps.fazer || '' }); }
+    else if (ps.lugar) miss.push({ nome: (ps.n ? 'Passo ' + ps.n + ': ' : '') + ps.lugar, cands: [] });
+  }
+  out.roteiro = steps; out.mostrar = steps.map(x => x.id); out.faltando = miss; out.lugares = []; out.tutorial = true;
+  return out;
 }
 let LOGX = {};
 async function ask(q, force, img, pointId) {
   q = q.trim(); if (busy || (!q && !img)) return; if (!q) q = 'O que é isto e onde fica?';
   tab('chat'); const um = addMsg('u', q); if (img) { const im = document.createElement('img'); im.src = 'data:image/jpeg;base64,' + img; im.className = 'upimg'; um.prepend(im); }
   if (!cfg.k) { keyHelp(); return; }
-  const ck = 'qb30b:' + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
+  const ck = 'qb31t:' + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
   if (!force && !img) { const c = await idb.get(ck); if (c && Date.now() - c.at < 7 * 864e5) { show(c.out, q, c.at); return; } }
   busy = true; $('#send').disabled = true; stMsg = addMsg('s', 'Procurando no mapa e no guia…');
   try {
-    const tut = !img && TUTQ.test(nrm(q)) ? findTutorial(q) : null;
-    if (tut) {
-      const out = tutorialOut(tut); stMsg.remove(); stMsg = null;
-      history.push({ role: 'user', text: q }, { role: 'model', text: out.resposta });
-      LOGX = { ia: 'tutorial verificado do app (sem chamar a IA)', chamadas: 0 }; logAI(q, pointId, out, LOGX);
-      await idb.set(ck, { at: Date.now(), out }); show(out, q); return;
+    let out = null, r = { text: '', sources: [] }, ytNote = '', pre = [];
+    if (!img && TUTQ.test(nrm(q))) {
+      LOGX = { ia: 'gemini ' + curModel(), chamadas: 0, etapas: ['tutorial'] };
+      let terms = wikiTerms(retrieve(q));
+      if (!terms) {
+        status('Preparando a busca do tutorial…');
+        const jt = await gem({ contents: [{ role: 'user', parts: [{ text: 'Pedido de um jogador de GTA VI: "' + q + '". Responda SOMENTE com JSON {"busca_en":"2 a 6 palavras em inglês com o nome da missão, segredo ou atividade, para buscar na wiki e no YouTube"}' }] }], generationConfig: { temperature: 0 } });
+        terms = ((parse(textOf(jt)) || {}).busca_en || '').trim();
+      }
+      LOGX.etapas.push('termos: ' + terms);
+      let src = null;
+      if (terms) {
+        status('Pesquisando o tutorial na wiki do GTA…');
+        const wiki = await wikiSearch(terms).catch(() => []);
+        LOGX.etapas.push('wiki: ' + (wiki.map(w => w.titulo).join(', ') || 'nada'));
+        if (wiki.length) src = { wiki };
+        else {
+          status('A wiki não tinha. Procurando o tutorial no YouTube…');
+          try { const v = await ytSearch(terms); LOGX.etapas.push('youtube: ' + (v ? v.url + ' ' + v.titulo : 'nada')); if (v) src = { video: v }; }
+          catch (e) { ytNote = YT_HELP[e.code] || ''; LOGX.etapas.push('youtube: erro ' + (e.code || '')); }
+        }
+      }
+      if (!src) out = { titulo: 'Tutorial', resposta: 'Não achei esse tutorial na wiki do GTA' + (ytNote ? '' : ' nem no YouTube') + '. Não vou marcar nada no mapa para não chutar.', mostrar: [], tutorial: true, faltando: [] };
+      else {
+        status(src.wiki ? 'Lendo o tutorial e conferindo cada lugar no mapa…' : 'Assistindo: ' + src.video.titulo);
+        const parts = [{ text: buildTutPrompt(q, src) }]; if (src.video) parts.unshift({ file_data: { file_uri: src.video.url } });
+        const jt = await gem({ contents: [{ role: 'user', parts }], generationConfig: src.video ? { temperature: 0.2, mediaResolution: 'MEDIA_RESOLUTION_LOW' } : { temperature: 0.2 } });
+        out = parse(textOf(jt));
+        if (out && out.nao_achou) out = { titulo: 'Tutorial', resposta: 'A fonte que achei não tinha esse tutorial. Não vou marcar nada no mapa para não chutar.', mostrar: [], tutorial: true, faltando: [] };
+        else if (out) tutLink(out);
+        r.sources = src.wiki ? src.wiki.map(w => ({ title: 'Wiki do GTA: ' + w.titulo, url: w.url })) : [{ title: 'YouTube: ' + src.video.titulo + ' (' + src.video.canal + ')', url: src.video.url }];
+      }
     }
+    if (!out) {
     LOGX = { ia: 'gemini ' + curModel(), chamadas: 0, etapas: ['mapa'], candidatos: retrieve(q).map(r => r.i) };
-    let pre = [];
+    pre = [];
     if (!img && TUTO_RX.test(nrm(q))) {
       const terms = wikiTerms(retrieve(q));
       if (terms) { status('Procurando o tutorial na wiki do GTA…'); pre = await wikiSearch(terms).catch(() => []); LOGX.etapas.push('wiki antes: "' + terms + '" -> ' + (pre.map(w => w.titulo).join(', ') || 'nada')); }
@@ -637,8 +688,8 @@ async function ask(q, force, img, pointId) {
     if (conv) prompt = 'CONVERSA ANTERIOR:\n' + conv + '\n\n' + prompt;
     const parts = [{ text: prompt }]; if (img) parts.push({ inline_data: { mime_type: 'image/jpeg', data: img } });
     const j = await gem({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.3 } });
-    const r = { text: textOf(j), sources: [] };
-    let out = parse(r.text || ''), ytNote = '';
+    r = { text: textOf(j), sources: [] };
+    out = parse(r.text || '');
     if (pre.length) r.sources = pre.map(w => ({ title: 'Wiki do GTA: ' + w.titulo, url: w.url }));
     // pesquisa: 1º wiki do GTA; YouTube só se a wiki não resolver
     if (out && out.precisa_pesquisar && out.busca_en && !img) {
@@ -670,6 +721,7 @@ async function ask(q, force, img, pointId) {
       }
       if (!done) out.resposta = (out.resposta || '') + '\n\n(Não achei nada a mais na wiki' + (ytNote ? '' : ' nem no YouTube') + '.)';
     }
+    }
     stMsg.remove(); stMsg = null;
     if (!out) { addMsg('a', r.text || 'Não consegui montar a resposta. Tente de novo.'); return; }
     // liga os lugares citados aos pontos que já existem no mapa
@@ -683,9 +735,9 @@ async function ask(q, force, img, pointId) {
     // prioridade: ids que a IA escolheu nos dados do app > nomes achados no mapa > filtro de categoria
     const picked = (out.mostrar || []).filter(i => BY[i]);
     out.mostrar = picked.length ? [...new Set(picked)] : found.length ? [...new Set(found)] : fids;
-    if (Array.isArray(out.roteiro)) { out.roteiro = out.roteiro.filter(s => BY[s.id]); const txt = s => (BY[s.id].n || '') + ' ' + (BY[s.id].d || '') + ' ' + (BY[s.id].de || ''); const pn = s => { const t = txt(s), m = t.match(/\b(?:Passo|Step) (\d+)/i); return m ? +m[1] : /\b(iniciar|inicia|começa|start)\b/i.test(t) ? 1 : /recompensa|reward/i.test(t) ? 98 : null; }; if (out.roteiro.filter(s => pn(s) !== null).length >= 2) out.roteiro = out.roteiro.map((s, i) => [s, pn(s) ?? 50 + i, i]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(x => x[0]); }
+    if (Array.isArray(out.roteiro)) { out.roteiro = out.roteiro.filter(s => BY[s.id]); const txt = s => (BY[s.id].n || '') + ' ' + (BY[s.id].d || '') + ' ' + (BY[s.id].de || ''); const pn = s => { const t = txt(s), m = t.match(/\b(?:Passo|Step) (\d+)/i); return m ? +m[1] : /\b(iniciar|inicia|começa|start)\b/i.test(t) ? 1 : /recompensa|reward/i.test(t) ? 98 : null; }; if (!out.tutorial && out.roteiro.filter(s => pn(s) !== null).length >= 2) out.roteiro = out.roteiro.map((s, i) => [s, pn(s) ?? 50 + i, i]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(x => x[0]); }
     else if (out.roteiro && out.roteiro.usar_filtro) out.roteiro = nnOrder(fids).map(id => ({ id, fazer: out.roteiro.fazer || '' }));
-    out.faltando = picked.length ? [] : missing; // se a IA já escolheu os pontos, não lista nomes soltos
+    out.faltando = out.tutorial ? (out.faltando || []) : picked.length ? [] : missing; // se a IA já escolheu os pontos, não lista nomes soltos
     out.fontes = (r.sources || []).filter(s => /^https?:\/\//.test(s.url)).map(s => ({ titulo: s.title || s.url, url: s.url }));
     for (const id of out.mostrar || []) for (const u of (BY[id] && BY[id].fx) || []) if (!out.fontes.some(f => f.url === u)) out.fontes.push({ titulo: u.replace(/^https?:\/\/(www\.)?/, '').split('/')[0], url: u });
     out.soFiltro = true;
