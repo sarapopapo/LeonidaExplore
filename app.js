@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 29;
+const APP_VER = 30;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
 const cfg = { get k() { return localStorage.getItem('lp-key') || ''; } };
@@ -601,15 +601,31 @@ async function ytSearch(terms) {
   return { id: it.id.videoId, url: 'https://www.youtube.com/watch?v=' + it.id.videoId, titulo: it.snippet.title, canal: it.snippet.channelTitle };
 }
 const YT_HELP = { ytoff: 'Para eu poder assistir tutoriais do YouTube, falta ligar a API do YouTube no seu projeto do Google (uma vez só): abra <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">este link</a>, confira no topo se o projeto é o mesmo da sua chave do Gemini e toque em <b>Ativar</b>. É grátis.', ytblocked: 'A sua chave do Gemini está limitada só ao Gemini, então não consigo buscar no YouTube com ela.', ytquota: 'A cota grátis do YouTube de hoje acabou (volta às 5h).' };
+
+/* ---------- tutoriais verificados (data/tags.json): passos, ids e códigos conferidos em guias; respondem sem gastar IA ---------- */
+const TUTQ = /tutorial|passo a passo|como (eu )?(faco|libero|desbloqueio|comeco|inicio|completo|termino|consigo|pego|acho|encontro|abro)|missao secreta|missoes secretas|easter egg|segredo|missao do|missao da/;
+function findTutorial(q) { if (!TAGS || !TAGS.tutoriais) return null; const n = nrm(q); return TAGS.tutoriais.find(t => t.termos.some(x => n.includes(nrm(x)))) || null; }
+function tutorialOut(t) {
+  const ps = t.passos.filter(x => BY[x.id]);
+  return { titulo: t.nome, resposta: (t.aviso ? t.aviso + '\n\n' : '') + ps.map((x, n) => (n + 1) + '. ' + BY[x.id].n + ': ' + x.fazer).join('\n\n'),
+    mostrar: ps.map(x => x.id), roteiro: ps.map(x => ({ id: x.id, fazer: x.fazer })), fontes: (t.fontes || []).map(u => ({ titulo: u.replace(/^https?:\/\/(www\.)?/, '').split('/')[0], url: u })), faltando: [], soFiltro: true };
+}
 let LOGX = {};
 async function ask(q, force, img, pointId) {
   q = q.trim(); if (busy || (!q && !img)) return; if (!q) q = 'O que é isto e onde fica?';
   tab('chat'); const um = addMsg('u', q); if (img) { const im = document.createElement('img'); im.src = 'data:image/jpeg;base64,' + img; im.className = 'upimg'; um.prepend(im); }
   if (!cfg.k) { keyHelp(); return; }
-  const ck = 'qb31:' + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
+  const ck = 'qb30b:' + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
   if (!force && !img) { const c = await idb.get(ck); if (c && Date.now() - c.at < 7 * 864e5) { show(c.out, q, c.at); return; } }
   busy = true; $('#send').disabled = true; stMsg = addMsg('s', 'Procurando no mapa e no guia…');
   try {
+    const tut = !img && TUTQ.test(nrm(q)) ? findTutorial(q) : null;
+    if (tut) {
+      const out = tutorialOut(tut); stMsg.remove(); stMsg = null;
+      history.push({ role: 'user', text: q }, { role: 'model', text: out.resposta });
+      LOGX = { ia: 'tutorial verificado do app (sem chamar a IA)', chamadas: 0 }; logAI(q, pointId, out, LOGX);
+      await idb.set(ck, { at: Date.now(), out }); show(out, q); return;
+    }
     LOGX = { ia: 'gemini ' + curModel(), chamadas: 0, etapas: ['mapa'], candidatos: retrieve(q).map(r => r.i) };
     let pre = [];
     if (!img && TUTO_RX.test(nrm(q))) {
