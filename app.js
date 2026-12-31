@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 27;
+const APP_VER = 28;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
 const cfg = { get k() { return localStorage.getItem('lp-key') || ''; } };
@@ -485,13 +485,15 @@ function retrieve(q) {
   const T = [...terms].filter(Boolean);
   if (!T.length) return [];
   const hay = r => r._h || (r._h = nrm([r.n, r.ne, r.t, kname(r.k), (KINDS[r.k] || {}).en, r.r, r.a, r.c, (r.g || []).join(' '), r.d, r.de, r.w].join(' ')));
-  for (const t of T) if (!TERMN.has(t)) { let n = 0; for (const r of DB) if (hay(r).includes(t)) n++; TERMN.set(t, n); }
+  // palavra inteira (ou começo de palavra): "russo" não pega "Zorrusso"
+  const RXC = {}, RX = t => RXC[t] || (RXC[t] = new RegExp('(^|[^a-z0-9])' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  for (const t of T) if (!TERMN.has(t)) { let n = 0; const re = RX(t); for (const r of DB) if (re.test(hay(r))) n++; TERMN.set(t, n); }
   const wt = t => { const n = TERMN.get(t) || 0; return (n > 400 ? .2 : n > 120 ? .6 : 1) * (orig.has(t) ? 1 : .6); };
   const sc = new Map();
   for (const r of DB) {
     const nm = nrm(r.n + ' ' + (r.ne || '')), h = hay(r);
     const tg = r.g && r.g.length ? nrm(r.g.join(' ')) : '';
-    let s = 0; for (const x of T) { if (nm.includes(x)) s += 3 * wt(x); else if (h.includes(x)) s += wt(x); if (tg && tg.includes(x)) s += 2; }
+    let s = 0; for (const x of T) { const re = RX(x); if (re.test(nm)) s += 3 * wt(x); else if (re.test(h)) s += wt(x); if (tg && re.test(tg)) s += 2; }
     if (s >= .9) sc.set(r, s);
   }
   return [...sc.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([r]) => r);
@@ -541,6 +543,8 @@ RESPONDA SOMENTE com este JSON, sem texto fora dele:
 - "filtro_mapa": só quando o pedido for uma categoria inteira (ex.: todos os flamingos de Vice City).
 - "roteiro" (marcadores numerados) SÓ para um processo de vários passos em ordem (ex.: os passos do portal do tempo) ou se o jogador pedir rota. Para "marca/mostra X" use só "mostrar" ou "filtro_mapa".
 - Se o jogador pedir para limpar/tirar/apagar as marcações do mapa, ponha "limpar_mapa": true.
+- TUTORIAL / PASSO A PASSO / "como faço": monte "roteiro" SÓ com ids de "pontos_relacionados" que são passos desse processo (a descrição do ponto confirma: "Passo 2", "inicia a série", "recompensa"...). Na ordem dos passos. Se um passo do tutorial não tem ponto nos DADOS DO APP, explique esse passo só no texto e não marque nada para ele.
+- Nunca marque um ponto só porque o nome parece com um lugar do tutorial: leia a descrição. Ex.: "Memorial ao Presidente Russo" (placa da piscina) NÃO é o memorial Friends of Freedom onde fica o Jose Bermudez.
 PERGUNTA: ${q}`;
 }
 /* ---------- busca comum: wiki do GTA (grátis, sem chave) ---------- */
@@ -574,7 +578,7 @@ async function ask(q, force, img, pointId) {
   q = q.trim(); if (busy || (!q && !img)) return; if (!q) q = 'O que é isto e onde fica?';
   tab('chat'); const um = addMsg('u', q); if (img) { const im = document.createElement('img'); im.src = 'data:image/jpeg;base64,' + img; im.className = 'upimg'; um.prepend(im); }
   if (!cfg.k) { keyHelp(); return; }
-  const ck = 'qb27:' + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
+  const ck = 'qb31:' + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
   if (!force && !img) { const c = await idb.get(ck); if (c && Date.now() - c.at < 7 * 864e5) { show(c.out, q, c.at); return; } }
   busy = true; $('#send').disabled = true; stMsg = addMsg('s', 'Procurando no mapa e no guia…');
   try {
@@ -625,7 +629,7 @@ async function ask(q, force, img, pointId) {
     // prioridade: ids que a IA escolheu nos dados do app > nomes achados no mapa > filtro de categoria
     const picked = (out.mostrar || []).filter(i => BY[i]);
     out.mostrar = picked.length ? [...new Set(picked)] : found.length ? [...new Set(found)] : fids;
-    if (Array.isArray(out.roteiro)) out.roteiro = out.roteiro.filter(s => BY[s.id]);
+    if (Array.isArray(out.roteiro)) { out.roteiro = out.roteiro.filter(s => BY[s.id]); const pn = s => { const m = ((BY[s.id].n || '') + ' ' + (BY[s.id].d || '') + ' ' + (BY[s.id].de || '')).match(/\b(?:Passo|Step) (\d+)/i); return m ? +m[1] : null; }; if (out.roteiro.filter(pn).length >= 2) out.roteiro = out.roteiro.map((s, i) => [s, pn(s) ?? (i === 0 ? 1 : 99), i]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(x => x[0]); }
     else if (out.roteiro && out.roteiro.usar_filtro) out.roteiro = nnOrder(fids).map(id => ({ id, fazer: out.roteiro.fazer || '' }));
     out.faltando = picked.length ? [] : missing; // se a IA já escolheu os pontos, não lista nomes soltos
     out.fontes = (r.sources || []).filter(s => /^https?:\/\//.test(s.url)).map(s => ({ titulo: s.title || s.url, url: s.url }));
