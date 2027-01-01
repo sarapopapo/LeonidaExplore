@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 39;
+const APP_VER = 40;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
 const cfg = { get k() { return localStorage.getItem('lp-key') || ''; } };
@@ -668,10 +668,13 @@ function tutLink(out) {
 let LOGX = {};
 async function ask(q, force, img, pointId) {
   q = q.trim(); if (busy || (!q && !img)) return; if (!q) q = 'O que é isto e onde fica?';
-  tab('chat'); const um = addMsg('u', q); CHAT.push({ t: 'u', q }); chatSave(); if (img) { const im = document.createElement('img'); im.src = 'data:image/jpeg;base64,' + img; im.className = 'upimg'; um.prepend(im); }
+  const prevQ = [...CHAT].reverse().find(e => e.t === 'u' && e.q !== q); tab('chat'); const um = addMsg('u', q); CHAT.push({ t: 'u', q }); chatSave();
+  // pergunta de continuação ("pesquisa de novo", "tá incompleto", "e o resto?"): junta com o pedido anterior para não perder o assunto
+  const FOLLOW = /de novo|novamente|outra vez|incomplet|continu|mais detalh|complet|faltou|falta |resto|isso|esse |essa |disso|desse|dessa|pesquis|errad|corrig|melhor/.test(nrm(q)) || q.trim().split(/\s+/).length <= 5;
+  if (FOLLOW && prevQ && !img) q = prevQ.q + ' — ' + q; if (img) { const im = document.createElement('img'); im.src = 'data:image/jpeg;base64,' + img; im.className = 'upimg'; um.prepend(im); }
   if (!cfg.k) { keyHelp(); return; }
   const ck = 'qb38:' + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
-  if (!force && !img) { const c = await idb.get(ck); if (c && Date.now() - c.at < 7 * 864e5) { show(c.out, q, c.at); return; } }
+  if (false) { /* sem respostas guardadas: pedir de novo sempre pesquisa de novo */ const c = await idb.get(ck); if (c && Date.now() - c.at < 7 * 864e5) { show(c.out, q, c.at); return; } }
   busy = true; $('#send').disabled = true; stMsg = addMsg('s', 'Procurando no mapa e no guia…');
   try {
     let out = null, r = { text: '', sources: [] }, ytNote = '', pre = [], wikiNote = '';
