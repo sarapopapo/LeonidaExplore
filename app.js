@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 38;
+const APP_VER = 39;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
 const cfg = { get k() { return localStorage.getItem('lp-key') || ''; } };
@@ -461,7 +461,7 @@ async function gem(body, t = {}) {
   if (r.status === 404 && !t.nf) { const nm = await newestLite(); if (nm && nm !== model) { localStorage.setItem('le-model', nm); return gem(body, { ...t, nf: true }); } }
   if ((r.status === 503 || r.status === 500) && !t.busy) { status('O Google está ocupado, tentando de novo…'); await sleep(4000); return gem(body, { ...t, busy: true }); }
   if (r.status === 503 || r.status === 500) throw new Error('O Google está sobrecarregado agora. Pergunte de novo daqui a pouco.');
-  if (r.status === 429) throw new Error(/per ?minute|PerMinute/i.test(msg) ? 'Muitas perguntas seguidas. Espere 1 minuto e pergunte de novo.' : 'Acabou a cota grátis de hoje do Google. Ela volta às 5h (horário de Brasília).');
+  if (r.status === 429) throw Object.assign(new Error(/per ?minute|PerMinute/i.test(msg) ? 'Muitas perguntas seguidas. Espere 1 minuto e pergunte de novo.' : 'Acabou a cota grátis de hoje do Google. Ela volta às 5h (horário de Brasília).'), { raw: msg });
   if ((r.status === 400 || r.status === 403) && /api key|api_key|permission/i.test(msg)) throw Object.assign(new Error('O Google recusou a chave. Confira em Mais → Ajustes.'), { code: 'nokey' });
   throw new Error('O Google respondeu ' + r.status + ': ' + msg.slice(0, 200));
 }
@@ -687,7 +687,7 @@ async function ask(q, force, img, pointId) {
       let src = null;
       if (terms) {
         status('Pesquisando o tutorial na internet…');
-        try { const urls = await webFind(q, terms); if (urls.length) src = { web: urls }; } catch (e) { LOGX.etapas.push('internet: erro ' + String(e.message || e).slice(0, 120)); }
+        try { const urls = await webFind(q, terms); if (urls.length) src = { web: urls }; } catch (e) { LOGX.etapas.push('internet: erro ' + String(e.raw || e.message || e).slice(0, 160)); }
       }
       if (terms && !src) {
         status('Pesquisando o tutorial na wiki do GTA…');
@@ -743,7 +743,7 @@ async function ask(q, force, img, pointId) {
           const ow = splitAns(textOf(jw));
           if (ow && !ow.nao_achou) { out = ow; r.sources = urls.map(u => ({ title: u.replace(/^https?:\/\/(www\.)?/, '').split('/')[0], url: u })); done = true; wikiNote = 'Pesquisei na internet: ' + urls.map(u => u.replace(/^https?:\/\/(www\.)?/, '').split('/')[0]).join(', ') + '.'; }
         }
-      } catch (e) { LOGX.etapas.push('internet: erro ' + String(e.message || e).slice(0, 120)); }
+      } catch (e) { LOGX.etapas.push('internet: erro ' + String(e.raw || e.message || e).slice(0, 160)); }
       if (!done) {
       status('Procurando na wiki do GTA…');
       const seen = new Set(pre.map(w => w.titulo));
@@ -795,7 +795,8 @@ async function ask(q, force, img, pointId) {
     logAI(q, pointId, out, LOGX);
     history.push({ role: 'user', text: q }, { role: 'model', text: out.resposta || '' });
     if (!img) await idb.set(ck, { at: Date.now(), out }); show(out, q);
-    if (wikiNote && !out.tutorial) addMsg('s', wikiNote);
+    // mostra sempre, embaixo da resposta, o caminho da pesquisa (o que achou e o que falhou)
+    { const et = (LOGX.etapas || []).filter(x => x !== 'mapa' && x !== 'tutorial'); const lines = et.map(x => x.replace(/^wiki antes:/, 'Wiki do GTA:').replace(/^wiki:/, 'Wiki do GTA:').replace(/^internet:/, 'Internet:').replace(/^youtube:/, 'YouTube:').replace(/^termos:/, 'Busquei por:')); if (wikiNote && !lines.some(l => l.includes('Não consegui'))) lines.push(wikiNote); addMsg('s', 'Pesquisa feita: ' + (lines.length ? '\n• ' + lines.join('\n• ') : 'só no mapa do app (nada foi pesquisado fora).') + '\nChamadas à IA: ' + (LOGX.chamadas || 0)); }
     if (ytNote) { const d = addMsg('s', ''); d.innerHTML = ytNote; }
   } catch (e) {
     logAI(q, pointId, null, Object.assign(LOGX, { erro: String((e && e.message) || e).slice(0, 300) }));
