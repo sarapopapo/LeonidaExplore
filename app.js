@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 36;
+const APP_VER = 37;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
 const cfg = { get k() { return localStorage.getItem('lp-key') || ''; } };
@@ -662,7 +662,7 @@ function tutLink(out) {
 let LOGX = {};
 async function ask(q, force, img, pointId) {
   q = q.trim(); if (busy || (!q && !img)) return; if (!q) q = 'O que é isto e onde fica?';
-  tab('chat'); const um = addMsg('u', q); if (img) { const im = document.createElement('img'); im.src = 'data:image/jpeg;base64,' + img; im.className = 'upimg'; um.prepend(im); }
+  tab('chat'); const um = addMsg('u', q); CHAT.push({ t: 'u', q }); chatSave(); if (img) { const im = document.createElement('img'); im.src = 'data:image/jpeg;base64,' + img; im.className = 'upimg'; um.prepend(im); }
   if (!cfg.k) { keyHelp(); return; }
   const ck = 'qb36:' + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
   if (!force && !img) { const c = await idb.get(ck); if (c && Date.now() - c.at < 7 * 864e5) { show(c.out, q, c.at); return; } }
@@ -800,7 +800,17 @@ async function ask(q, force, img, pointId) {
 }
 let routeAI = false;
 function clearMap() { F.ids = null; hl.clearLayers(); hlIds = new Set(); if (routeAI) { route = []; routeAI = false; renderRoute(); } drawAll(); }
+/* conversa e mapa continuam iguais se o Android fechar o app em segundo plano */
+const CHATK = 'le-chat'; let CHAT = []; try { CHAT = JSON.parse(localStorage.getItem(CHATK) || '[]'); } catch (e) { CHAT = []; }
+let RESTORING = false;
+function chatSave() { while (CHAT.length > 24) CHAT.shift(); try { localStorage.setItem(CHATK, JSON.stringify(CHAT)); } catch (e) { CHAT.splice(0, 6); try { localStorage.setItem(CHATK, JSON.stringify(CHAT)); } catch (e2) { } } }
+function chatRestore() {
+  if (!CHAT.length) return; RESTORING = true;
+  try { for (const e of CHAT) { if (e.t === 'u') { addMsg('u', e.q); history.push({ role: 'user', text: e.q }); } else if (e.out) { show(e.out, e.q); history.push({ role: 'model', text: e.out.resposta || '' }); } } } catch (er) { }
+  RESTORING = false;
+}
 function show(out, q, cachedAt) {
+  if (!RESTORING) { try { CHAT.push({ t: 'a', q, out: JSON.parse(JSON.stringify(out)) }); chatSave(); } catch (e) { } }
   const valid = a => (a || []).filter(i => BY[i]);
   if (routeAI) { route = []; routeAI = false; renderRoute(); }
   if (out.limpar_mapa || /^(limpa|tira|remove|apaga|desmarca)\b.*(marca|mapa|ponto|filtro)/.test(nrm(q || ''))) { clearMap(); addMsg('a', out.resposta || 'Pronto, limpei o mapa.'); return; }
@@ -949,7 +959,9 @@ const T0 = Date.now();
     $('#cred').innerHTML = META.meta.sources.map(s => `<p><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a> — ${esc(s.credit)}</p>`).join('');
     initMap(); drawAll(); renderKinds(); renderSaved(); renderProg(); setHere(); renderRoute(); renderGuide();
     const lw = Date.now() - T0; setTimeout(() => $('#load').remove(), Math.max(0, 1200 - lw));
-    renderAlert(true); initAI();
+    renderAlert(true); initAI(); chatRestore();
+    try { const v = JSON.parse(localStorage.getItem('le-view') || 'null'); if (v) map.setView(v.c, v.z, { animate: false }); } catch (e) { }
+    map.on('moveend', () => { try { const c = map.getCenter(); localStorage.setItem('le-view', JSON.stringify({ c: [c.lat, c.lng], z: map.getZoom() })); } catch (e) { } });
     if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
   } catch (e) { $('#lmsg').textContent = 'Não consegui abrir: ' + (e.message || e); console.error(e); }
 })();
