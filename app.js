@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 33;
+const APP_VER = 34;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
 const cfg = { get k() { return localStorage.getItem('lp-key') || ''; } };
@@ -161,7 +161,26 @@ function logAI(q, pointId, out, extra) {
   try { localStorage.setItem(LOGK, JSON.stringify(L)); } catch (er) { }
   logSink(e);
 }
-function logSink() { }
+/* envia o histórico para o GitHub (branch "historico", arquivo gemini.json) para o Claude ler sozinho */
+const GH_REPO = 'sarapopapo/LeonidaExplore', GH_FILE = 'gemini.json', GH_BRANCH = 'historico';
+let ghT = null;
+const b64e = t => btoa(unescape(encodeURIComponent(t))), b64d = t => decodeURIComponent(escape(atob(t.replace(/\n/g, ''))));
+function logSink() { clearTimeout(ghT); ghT = setTimeout(ghPush, 2500); }
+async function ghPush() {
+  const tk = (localStorage.getItem('le-gh') || '').trim(); if (!tk) return;
+  const H = { Authorization: 'Bearer ' + tk, Accept: 'application/vnd.github+json' }, U = 'https://api.github.com/repos/' + GH_REPO + '/contents/' + GH_FILE;
+  try {
+    let sha = null, old = [];
+    const g = await fetch(U + '?ref=' + GH_BRANCH + '&t=' + Date.now(), { headers: H, cache: 'no-store' });
+    if (g.ok) { const j = await g.json(); sha = j.sha; try { old = JSON.parse(b64d(j.content || '')); } catch (e) { } }
+    else if (g.status === 401 || g.status === 403) throw new Error('o GitHub recusou a chave (' + g.status + ')');
+    const seen = new Set(old.map(e => e.at)), all = old.concat(readLog().filter(e => !seen.has(e.at))).slice(-40);
+    const r = await fetch(U, { method: 'PUT', headers: H, body: JSON.stringify({ message: 'Histórico da IA ' + new Date().toISOString(), content: b64e(JSON.stringify(all, null, 1)), branch: GH_BRANCH, sha: sha || undefined }) });
+    if (!r.ok) throw new Error('o GitHub respondeu ' + r.status);
+    localStorage.setItem('le-gh-ok', new Date().toLocaleString('pt-BR')); localStorage.removeItem('le-gh-err');
+  } catch (e) { localStorage.setItem('le-gh-err', String(e.message || e)); }
+  if (typeof renderSettings === 'function') renderSettings();
+}
 function logText() {
   return 'HISTÓRICO DA IA — Leonida Explorer (versão Gemini)\n' + readLog().slice(-20).map(e => JSON.stringify(e)).join('\n');
 }
@@ -858,10 +877,13 @@ $('#guiL').addEventListener('click', e => {
 
 /* ---------- ajustes ---------- */
 function renderSettings() {
+  const gh = localStorage.getItem('le-gh'), gok = localStorage.getItem('le-gh-ok'), ger = localStorage.getItem('le-gh-err');
+  $('#ghInfo').textContent = !gh ? 'Ainda não ligado: o histórico fica só neste aparelho.' : ger ? 'Ligado, mas deu erro no último envio: ' + ger : gok ? 'Ligado. Último envio ao Claude: ' + gok + '.' : 'Ligado. Envia a cada pergunta.';
   $('#kInfo').textContent = cfg.k ? 'Chave salva neste aparelho (termina em …' + cfg.k.slice(-4) + ').' : 'Nenhuma chave salva ainda.';
   const mi = $('#mInfo'); if (mi) mi.textContent = 'IA: ' + curModel() + ' (gratuito). Uma chamada por pergunta. Sem pesquisa na internet, porque o plano grátis do Google não libera.';
   $('#bInfo').textContent = BASEINFO.text || '';
 }
+$('#ghSave').onclick = () => { const v = $('#ghIn').value.trim(); if (!v) { toast('Cole a chave do GitHub primeiro.'); return; } localStorage.setItem('le-gh', v); $('#ghIn').value = ''; localStorage.removeItem('le-gh-err'); renderSettings(); ghPush().then(() => toast(localStorage.getItem('le-gh-err') ? 'Erro: ' + localStorage.getItem('le-gh-err') : 'Histórico ligado e enviado.')); };
 $('#bLog').onclick = async () => {
   const t = logText(); if (!readLog().length) { toast('Ainda não tem perguntas no histórico.'); return; }
   try { if (navigator.share) { await navigator.share({ title: 'Histórico da IA', text: t }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }

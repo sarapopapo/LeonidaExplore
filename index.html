@@ -217,8 +217,10 @@ p{margin:6px 0}.mute{color:var(--mute);font-size:13.5px}
   <p class="mute" id="mInfo"></p>
   <h3>Base do mapa</h3>
   <h3>Histórico da IA</h3>
-  <p class="mute">O app guarda as suas últimas 60 perguntas, as respostas e os pontos marcados, só neste aparelho. Quando a IA errar, mande o histórico para o Claude conferir.</p>
-  <div class="btns"><button class="btn s p" id="bLog">Mandar histórico para o Claude</button></div>
+  <p class="mute">O app guarda as suas últimas perguntas, as respostas e os pontos que a IA marcou, e envia sozinho para o Claude ler (pelo seu GitHub). É preciso ligar uma vez: crie a chave em <a class="lnk" href="https://github.com/settings/personal-access-tokens/new?name=Leonida+historico&description=Historico+da+IA+do+Leonida+Explorer&target_name=sarapopapo&expires_in=none&contents=write" target="_blank" rel="noopener">este link</a>, escolha "Only select repositories" → LeonidaExplore, toque em "Generate token", copie e cole aqui.</p>
+  <p class="mute" id="ghInfo"></p>
+  <input class="in" id="ghIn" type="password" placeholder="Cole a chave do GitHub aqui" autocomplete="off">
+  <div class="btns"><button class="btn p" id="ghSave">Ligar histórico</button><button class="btn s" id="bLog">Copiar histórico</button></div>
   <p class="mute" id="bInfo"></p>
   <div class="btns"><button class="btn s" id="bUpd">Atualizar base agora</button><button class="btn s" id="bClrQA">Apagar respostas guardadas</button></div>
 </section>
@@ -234,7 +236,7 @@ p{margin:6px 0}.mute{color:var(--mute);font-size:13.5px}
 </div>
 
 <script src="lib/leaflet.js"></script>
-<script src="app.js?v=33"></script>
+<script src="app.js?v=34"></script>
 <style>
 .here{width:22px;height:22px;border-radius:50%;background:var(--teal);border:3px solid #fff;box-shadow:0 0 0 6px #19d3c555}
 #toast{position:fixed;z-index:1500;left:50%;top:calc(66px + env(safe-area-inset-top));transform:translate(-50%,-20px);opacity:0;pointer-events:none;background:#1d1140f2;border:1px solid var(--pink);color:#fff;padding:10px 14px;border-radius:14px;font-size:14px;max-width:88vw;transition:.25s}#toast.on{opacity:1;transform:translate(-50%,0)}
