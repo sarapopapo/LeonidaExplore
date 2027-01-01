@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 32;
+const APP_VER = 33;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
 const cfg = { get k() { return localStorage.getItem('lp-key') || ''; } };
@@ -545,7 +545,7 @@ function buildPrompt(q, pointId, ext) {
   const extra = ext && ext.wiki ? `\nTEXTO DA WIKI DO GTA (o app buscou agora; a wiki cobre todos os GTAs: use SÓ o que for de GTA VI / Leonida / Vice City de 2026):\n${ext.wiki.map(w => '### ' + w.titulo + ' (' + w.url + ')\n' + w.texto).join('\n\n')}\n`
     : fase === 'video' ? `\nVÍDEO DO YOUTUBE (anexado; assista e use o que mostra): "${ext.video.titulo}" de ${ext.video.canal}.\n` : '';
   const passo = fase === 'app'
-    ? `6. Se os DADOS DO APP NÃO respondem bem a pergunta, ponha "precisa_pesquisar": true e em "busca_en" 2 a 6 palavras em inglês para buscar na wiki e no YouTube (ex.: "bulletproof car", "alien easter egg"). Mesmo assim responda o que der com os dados do app.`
+    ? `6. SEMPRE preencha "busca_en" com 2 a 6 palavras em inglês para o app pesquisar na wiki e no YouTube (ex.: "bulletproof car", "alien easter egg"). Ponha "precisa_pesquisar": true, a não ser que o TEXTO DA WIKI já responda tudo. Mesmo assim responda o que der.`
     : `6. Se o ${fase === 'wiki' ? 'texto da wiki' : 'vídeo'} NÃO responde a pergunta sobre GTA VI, ponha "nao_achou": true.`;
   return `Você é a IA do app "Leonida Explorer", guia de GTA VI (lançado em 19/11/2026). Responda em português do Brasil, curto e direto, como um amigo que manja do jogo.
 REGRAS (obrigatórias):
@@ -580,7 +580,9 @@ const cleanWiki = t => t.replace(/<ref[^>]*\/>/g, '').replace(/<ref[\s\S]*?<\/re
   .replace(/\[\[(File|Image|Arquivo|Category):[^\]]*\]\]/gi, '').replace(/\{\{[^{}]*\}\}/g, '').replace(/\{\{[^{}]*\}\}/g, '')
   .replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, '$2').replace(/\[\[([^\]]*)\]\]/g, '$1').replace(/'''?/g, '').replace(/<[^>]+>/g, '').replace(/\n{3,}/g, '\n\n').trim();
 async function wikiSearch(terms) {
-  const sj = await (await fetch(WIKI + 'api.php?action=query&list=search&format=json&origin=*&srlimit=6&srsearch=' + encodeURIComponent(terms + ' GTA VI'))).json();
+  let rs; try { rs = await fetch(WIKI + 'api.php?action=query&list=search&format=json&origin=*&srlimit=6&srsearch=' + encodeURIComponent(terms + ' GTA VI')); } catch (e) { throw new Error('sem resposta do site (bloqueio ou internet)'); }
+  if (!rs.ok) throw new Error('o site respondeu ' + rs.status);
+  const sj = await rs.json();
   const titles = ((sj.query || {}).search || []).map(x => x.title).filter(t => !/:/.test(t)).slice(0, 4);
   const pages = await Promise.all(titles.map(async t => {
     try {
@@ -639,11 +641,11 @@ async function ask(q, force, img, pointId) {
   q = q.trim(); if (busy || (!q && !img)) return; if (!q) q = 'O que é isto e onde fica?';
   tab('chat'); const um = addMsg('u', q); if (img) { const im = document.createElement('img'); im.src = 'data:image/jpeg;base64,' + img; im.className = 'upimg'; um.prepend(im); }
   if (!cfg.k) { keyHelp(); return; }
-  const ck = 'qb31t:' + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
+  const ck = 'qb33:' + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
   if (!force && !img) { const c = await idb.get(ck); if (c && Date.now() - c.at < 7 * 864e5) { show(c.out, q, c.at); return; } }
   busy = true; $('#send').disabled = true; stMsg = addMsg('s', 'Procurando no mapa e no guia…');
   try {
-    let out = null, r = { text: '', sources: [] }, ytNote = '', pre = [];
+    let out = null, r = { text: '', sources: [] }, ytNote = '', pre = [], wikiNote = '';
     if (!img && TUTQ.test(nrm(q))) {
       LOGX = { ia: 'gemini ' + curModel(), chamadas: 0, etapas: ['tutorial'] };
       let terms = wikiTerms(retrieve(q));
@@ -679,9 +681,14 @@ async function ask(q, force, img, pointId) {
     if (!out) {
     LOGX = { ia: 'gemini ' + curModel(), chamadas: 0, etapas: ['mapa'], candidatos: retrieve(q).map(r => r.i) };
     pre = [];
-    if (!img && TUTO_RX.test(nrm(q))) {
+    if (!img) {
       const terms = wikiTerms(retrieve(q));
-      if (terms) { status('Procurando o tutorial na wiki do GTA…'); pre = await wikiSearch(terms).catch(() => []); LOGX.etapas.push('wiki antes: "' + terms + '" -> ' + (pre.map(w => w.titulo).join(', ') || 'nada')); }
+      if (terms) {
+        status('Pesquisando na wiki do GTA…');
+        try { pre = await wikiSearch(terms); wikiNote = pre.length ? 'Pesquisei na wiki do GTA: ' + pre.map(w => w.titulo).join(', ') + '.' : 'Pesquisei na wiki do GTA ("' + terms + '") e não achei página de GTA VI sobre isso.'; }
+        catch (e) { wikiNote = 'Não consegui acessar a wiki do GTA: ' + String(e.message || e).slice(0, 120); }
+        LOGX.etapas.push('wiki antes: "' + terms + '" -> ' + (pre.map(w => w.titulo).join(', ') || 'nada') + (pre.length ? '' : ' | ' + wikiNote));
+      }
     }
     let prompt = buildPrompt(q, pointId, pre.length ? { wiki: pre, pre: true } : null) + (img ? '\nO jogador mandou uma imagem (foto da TV ou print): descreva só o que dá para ver e, se for um lugar, inclua em "lugares".' : '');
     const conv = history.filter(h => h.role === 'user').slice(-3).map(h => 'Jogador: ' + h.text).join('\n');
@@ -692,11 +699,11 @@ async function ask(q, force, img, pointId) {
     out = parse(r.text || '');
     if (pre.length) r.sources = pre.map(w => ({ title: 'Wiki do GTA: ' + w.titulo, url: w.url }));
     // pesquisa: 1º wiki do GTA; YouTube só se a wiki não resolver
-    if (out && out.precisa_pesquisar && out.busca_en && !img) {
+    if (out && !img && (out.precisa_pesquisar || !pre.length) && (out.busca_en || '').trim()) {
       let done = false;
       status('Procurando na wiki do GTA…');
       const seen = new Set(pre.map(w => w.titulo));
-      const wiki = (await wikiSearch(out.busca_en).catch(() => [])).filter(w => !seen.has(w.titulo));
+      let wiki = []; try { wiki = (await wikiSearch(out.busca_en)).filter(w => !seen.has(w.titulo)); if (pre.length && !wiki.length) { } else wikiNote = wiki.length ? 'Pesquisei na wiki do GTA: ' + wiki.map(w => w.titulo).join(', ') + '.' : 'Pesquisei na wiki do GTA ("' + out.busca_en + '") e não achei página de GTA VI sobre isso.'; } catch (e) { wikiNote = 'Não consegui acessar a wiki do GTA: ' + String(e.message || e).slice(0, 120); }
       LOGX.etapas.push('wiki: "' + out.busca_en + '" -> ' + (wiki.map(w => w.titulo).join(', ') || 'nada'));
       if (wiki.length) {
         status('Lendo ' + wiki.length + ' página(s) da wiki…');
@@ -744,6 +751,7 @@ async function ask(q, force, img, pointId) {
     logAI(q, pointId, out, LOGX);
     history.push({ role: 'user', text: q }, { role: 'model', text: out.resposta || '' });
     if (!img) await idb.set(ck, { at: Date.now(), out }); show(out, q);
+    if (wikiNote && !out.tutorial) addMsg('s', wikiNote);
     if (ytNote) { const d = addMsg('s', ''); d.innerHTML = ytNote; }
   } catch (e) {
     logAI(q, pointId, null, Object.assign(LOGX, { erro: String((e && e.message) || e).slice(0, 300) }));
