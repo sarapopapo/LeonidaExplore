@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 37;
+const APP_VER = 38;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
 const cfg = { get k() { return localStorage.getItem('lp-key') || ''; } };
@@ -526,18 +526,18 @@ function matchPlace(l) {
    (padrão "recupera e depois gera"). A busca do Google vai ligada na mesma chamada. ===== */
 let busy = false, selId = null;
 /* busca local: singular/plural, sinônimos de jogador e peso menor para palavras que aparecem em tudo */
-const SYN = { blindad: ['carro forte', 'carros fortes', 'armored', 'stockade', 'transporte de valores', 'money truck', 'swat', 'brigade', 'apc', 'tanque', 'tank'], 'carro forte': ['armored', 'stockade', 'money truck'], 'carro-forte': ['armored', 'stockade', 'money truck'], forte: [], oficina: ['mod shop', 'customs', 'pay n spray'], tunag: ['mod shop', 'customs'], mecanic: ['mod shop', 'customs'], cofre: ['safe', 'cofre'], arma: ['ammu', 'weapon', 'gun'], municao: ['ammu', 'ammo'], roupa: ['clothing', 'roupa'], helicoptero: ['helicopter', 'heli'], aviao: ['plane', 'airplane', 'jet'], barco: ['boat', 'marina'], moto: ['motorcycle', 'bike'], tesouro: ['treasure'], alien: ['alien', 'ufo', 'et '], extraterrestre: ['alien', 'ufo'], ovni: ['ufo', 'alien'], disco: ['ufo'], fantasma: ['ghost'], segredo: ['easter egg', 'secret'], esconderijo: ['safehouse', 'hideout'], casa: ['safehouse', 'house'], posto: ['gas station', 'posto'], hospital: ['hospital'], policia: ['police'], banco: ['bank'], assalto: ['robbery', 'heist', 'assalto'] };
+const SYN = { 'maquina do tempo': ['vice city portal', 'portal'], 'viagem no tempo': ['vice city portal', 'portal'], 'voltar no tempo': ['vice city portal', 'portal'], 'portal do tempo': ['vice city portal', 'portal'], 'tommy vercetti': ['vice city portal', 'portal'], blindad: ['carro forte', 'carros fortes', 'armored', 'stockade', 'transporte de valores', 'money truck', 'swat', 'brigade', 'apc', 'tanque', 'tank'], 'carro forte': ['armored', 'stockade', 'money truck'], 'carro-forte': ['armored', 'stockade', 'money truck'], forte: [], oficina: ['mod shop', 'customs', 'pay n spray'], tunag: ['mod shop', 'customs'], mecanic: ['mod shop', 'customs'], cofre: ['safe', 'cofre'], arma: ['ammu', 'weapon', 'gun'], municao: ['ammu', 'ammo'], roupa: ['clothing', 'roupa'], helicoptero: ['helicopter', 'heli'], aviao: ['plane', 'airplane', 'jet'], barco: ['boat', 'marina'], moto: ['motorcycle', 'bike'], tesouro: ['treasure'], alien: ['alien', 'ufo', 'et '], extraterrestre: ['alien', 'ufo'], ovni: ['ufo', 'alien'], disco: ['ufo'], fantasma: ['ghost'], segredo: ['easter egg', 'secret'], esconderijo: ['safehouse', 'hideout'], casa: ['safehouse', 'house'], posto: ['gas station', 'posto'], hospital: ['hospital'], policia: ['police'], banco: ['bank'], assalto: ['robbery', 'heist', 'assalto'] };
 const stem = w => w.length > 4 && /es$/.test(w) && !/(ses|zes)$/.test(w) ? w.slice(0, -2) : w.length > 3 && /s$/.test(w) ? w.slice(0, -1) : w;
-let TERMN = new Map();
+let TERMN = new Map(), SERIES = null;
 function retrieve(q) {
-  const STOP = new Set(['onde', 'fica', 'ficam', 'como', 'qual', 'quais', 'que', 'tem', 'pra', 'para', 'com', 'dos', 'das', 'uma', 'um', 'meu', 'minha', 'mais', 'perto', 'quero', 'todos', 'todas', 'me', 'mostra', 'explica', 'sobre', 'isso', 'esse', 'essa', 'ponto', 'pontos', 'mapa', 'marca', 'marcar', 'marque', 'achar', 'acho', 'encontrar', 'jogo', 'the', 'and', 'what', 'where']);
+  const STOP = new Set(['onde', 'fica', 'ficam', 'como', 'qual', 'quais', 'que', 'tem', 'pra', 'para', 'com', 'dos', 'das', 'uma', 'um', 'meu', 'minha', 'mais', 'perto', 'quero', 'todos', 'todas', 'me', 'mostra', 'explica', 'sobre', 'isso', 'esse', 'essa', 'ponto', 'pontos', 'mapa', 'marca', 'marcar', 'marque', 'achar', 'acho', 'encontrar', 'jogo', 'the', 'and', 'what', 'where', 'faz', 'faca', 'fazer', 'tutorial', 'passo', 'completo', 'preciso', 'pode', 'dar', 'manda', 'explique', 'favor']);
   const qn = nrm(q).replace(/[^a-z0-9 -]/g, ' ');
   const words = qn.replace(/-/g, ' ').split(/\s+/).filter(x => x.length > 2 && !STOP.has(x)).map(stem);
   const terms = new Set(words), orig = new Set(words);
   for (const [k, v] of Object.entries(SYN)) if (qn.includes(k) || words.some(w => w.startsWith(k))) v.forEach(t => terms.add(t));
   const T = [...terms].filter(Boolean);
   if (!T.length) return [];
-  const hay = r => r._h || (r._h = nrm([r.n, r.ne, r.t, kname(r.k), (KINDS[r.k] || {}).en, r.r, r.a, r.c, (r.g || []).join(' '), r.d, r.de, r.w].join(' ')));
+  const hay = r => r._h || (r._h = nrm([r.i.replace(/-/g, ' '), r.n, r.ne, r.t, kname(r.k), (KINDS[r.k] || {}).en, r.r, r.a, r.c, (r.g || []).join(' '), r.d, r.de, r.w].join(' ')));
   // palavra inteira (ou começo de palavra): "russo" não pega "Zorrusso"
   const RXC = {}, RX = t => RXC[t] || (RXC[t] = new RegExp('(^|[^a-z0-9])' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   for (const t of T) if (!TERMN.has(t)) { let n = 0; const re = RX(t); for (const r of DB) if (re.test(hay(r))) n++; TERMN.set(t, n); }
@@ -549,7 +549,12 @@ function retrieve(q) {
     let s = 0; for (const x of T) { const re = RX(x); if (re.test(nm)) s += 3 * wt(x); else if (re.test(h)) s += wt(x); if (tg && re.test(tg)) s += 2; }
     if (s >= .9) sc.set(r, s);
   }
-  return [...sc.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([r]) => r);
+  const top = [...sc.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([r]) => r);
+  // séries inteiras: se um ponto faz parte de uma série curta (ex.: as 14 paradas do portal de Vice City), manda a série toda, em ordem
+  if (!SERIES) { SERIES = {}; for (const r of DB) { const k = ptype(r.i); if (k !== r.i) (SERIES[k] || (SERIES[k] = [])).push(r); } }
+  const out = [], seen = new Set(), add = r => { if (!seen.has(r.i)) { seen.add(r.i); out.push(r); } };
+  for (const r of top) { add(r); const k = ptype(r.i), g = SERIES[k]; if (g && g.length >= 3 && g.length <= 30 && top.indexOf(r) < 15) g.slice().sort((a, b) => a.i.localeCompare(b.i, undefined, { numeric: true })).forEach(add); }
+  return out.slice(0, 45);
 }
 function applyMapFilter(f) {
   if (!f) return [];
@@ -640,11 +645,12 @@ function buildTutPrompt(q, src) {
   const fonte = src.web ? `PESQUISA: leia estas páginas de guias com a ferramenta de URL; o tutorial está nelas:\n${src.web.join('\n')}` : src.wiki ? `PESQUISA (tutorial achado agora na wiki do GTA; a wiki cobre todos os GTAs, use só o que for de GTA VI):\n${src.wiki.map(w => '### ' + w.titulo + ' (' + w.url + ')\n' + w.texto).join('\n\n')}`
     : src.video ? `PESQUISA: tutorial em vídeo do YouTube anexado ("${src.video.titulo}", de ${src.video.canal}). Assista e use o que ele mostra.`
     : `Pesquise o tutorial na internet como no Google, em guias publicados depois de 19/11/2026 (ignore rumores e GTA V).`;
-  return `Você é o assistente do app Leonida Explorer, um mapa interativo de GTA VI. O jogador pediu um tutorial. Escreva o tutorial completo em português do Brasil, natural e detalhado, sem limite de tamanho: cada passo, onde ir, o que fazer, com quem falar, códigos, dicas e recompensas. Use só a pesquisa (GTA VI saiu em 19/11/2026 e você não o conhece de memória); o que não estiver nela, diga que não encontrou.
+  return `Você é o assistente do app Leonida Explorer, um mapa interativo de GTA VI. O jogador pediu um tutorial. Escreva o tutorial completo em português do Brasil, natural e detalhado, sem limite de tamanho e SEM RESUMIR: todos os passos, um por um, com onde ir, o que fazer, qual botão ou alavanca (símbolo, cor, letra), horários, avisos (alarme, o que reinicia a sequência), códigos, dicas e recompensas. Junte o que a pesquisa diz com as descrições dos PONTOS DO MAPA, que muitas vezes têm esses detalhes. Use só a pesquisa (GTA VI saiu em 19/11/2026 e você não o conhece de memória); o que não estiver nela, diga que não encontrou.
 ${fonte}
 PONTOS DO MAPA DO APP: ${JSON.stringify(cand)}
 No final do texto, coloque um bloco \`\`\`json com os lugares de cada passo, na ordem, para o app marcar no mapa:
-{"titulo":"nome da missão","passos":[{"n":1,"lugar":"nome do lugar como no tutorial","lugar_en":"em inglês","bairro":"bairro","tipo":"tipo de lugar","id":"id do PONTO DO MAPA que é esse lugar (confirme pela descrição) ou vazio","fazer":"resumo do passo"}],"nao_achou":false}
+{"titulo":"nome da missão","passos":[{"n":1,"lugar":"nome do lugar como no tutorial","lugar_en":"em inglês","bairro":"bairro","tipo":"tipo de lugar","id":"id do PONTO DO MAPA que é esse lugar (confirme pela descrição) ou vazio","fazer":"o que fazer neste passo"}],"nao_achou":false}
+Inclua em "passos" TODOS os passos, inclusive cada parada de uma série (ex.: cada subestação), com o id do ponto do mapa correspondente.
 PEDIDO: ${q}`;
 }
 // liga os passos do tutorial aos pontos do mapa, na ordem do tutorial
@@ -664,7 +670,7 @@ async function ask(q, force, img, pointId) {
   q = q.trim(); if (busy || (!q && !img)) return; if (!q) q = 'O que é isto e onde fica?';
   tab('chat'); const um = addMsg('u', q); CHAT.push({ t: 'u', q }); chatSave(); if (img) { const im = document.createElement('img'); im.src = 'data:image/jpeg;base64,' + img; im.className = 'upimg'; um.prepend(im); }
   if (!cfg.k) { keyHelp(); return; }
-  const ck = 'qb36:' + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
+  const ck = 'qb38:' + (pointId || '') + nrm(q).replace(/\s+/g, ' ');
   if (!force && !img) { const c = await idb.get(ck); if (c && Date.now() - c.at < 7 * 864e5) { show(c.out, q, c.at); return; } }
   busy = true; $('#send').disabled = true; stMsg = addMsg('s', 'Procurando no mapa e no guia…');
   try {
@@ -940,7 +946,7 @@ function applyTags() {
   for (const t of TAGS.itens || []) for (const id of t.ids) { const r = BY[id]; if (!r) continue; r.g = [...new Set([...t.tags, ...(r.g || [])])]; if (t.nota && !(r.d || '').includes(t.nota)) r.d = (r.d ? r.d + ' ' : '') + t.nota; if (t.fontes) r.fx = t.fontes; r._h = null; }
 }
 function useBase(b) {
-  DB = b.recs; TERMN = new Map(); BY = {}; for (const r of DB) BY[r.i] = r; KINDS = b.kinds; if (b.dist) DIST = b.dist; DISTN = DIST.map(d => d.name);
+  DB = b.recs; TERMN = new Map(); SERIES = null; BY = {}; for (const r of DB) BY[r.i] = r; KINDS = b.kinds; if (b.dist) DIST = b.dist; DISTN = DIST.map(d => d.name);
   fixNames(); countKinds(); applyTags(); if (PINS) initPins();
   const when = new Date(b.at).toLocaleString('pt-BR');
   BASEINFO.text = (b.bundled ? 'Base do mapa de ' + new Date(b.at).toLocaleDateString('pt-BR') + ' (nesta versão ela é atualizada quando eu republico o app).' : b.snapshot ? 'Base guardada no app (de ' + new Date(b.at).toLocaleDateString('pt-BR') + '), porque não deu para baixar a nova.' : b.stale ? 'Base de ' + when + ' (não deu para atualizar agora).' : 'Base atualizada em ' + when + '.') + ' ' + DB.length.toLocaleString('pt-BR') + ' pontos.';
