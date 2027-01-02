@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Teste da IA – Leonida Explorer</title>
+<style>
+body{margin:0;background:#1a1030;color:#f3eefc;font:16px system-ui,sans-serif;padding:16px}
+h1{font-size:20px;margin:0 0 8px}p{line-height:1.45}
+button{font:600 17px system-ui;border:0;border-radius:14px;padding:14px 18px;width:100%;margin:8px 0;color:#fff;background:linear-gradient(90deg,#ff2e88,#ff9e3d)}
+button:disabled{opacity:.5}#st{font-weight:600;margin:10px 0}#log{font-size:14px;color:#c9bde6;white-space:pre-wrap}
+textarea{width:100%;height:160px;border-radius:10px;background:#0e0820;color:#ddd;border:1px solid #4a3a70;font-size:12px}
+iframe{position:fixed;left:-9999px;top:0;width:412px;height:860px;border:0}
+</style></head><body>
+<h1>Teste da IA (easter eggs)</h1>
+<p>Esta página faz 25 perguntas sobre easter eggs para a IA do app, usando a chave do Gemini que já está salva no app, e junta as respostas. Leva uns 10 minutos. Deixe a tela ligada e não saia da página.</p>
+<p>No fim, toque em <b>Copiar resultado</b> e cole na conversa com o Claude. A sua conversa, o seu lugar marcado e o seu progresso no app voltam como estavam.</p>
+<button id="go">Começar teste</button>
+<div id="st"></div>
+<button id="cp" hidden>Copiar resultado</button>
+<textarea id="out" hidden readonly></textarea>
+<div id="log"></div>
+<iframe id="fr"></iframe>
+<script>
+const KEYS=['le-chat','le-log','lp-state-v1','le-view'],BAK='le-test-bak';
+const $=s=>document.querySelector(s),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function backup(){const o={};KEYS.forEach(k=>o[k]=localStorage.getItem(k));localStorage.setItem(BAK,JSON.stringify(o));}
+function restore(){const b=localStorage.getItem(BAK);if(!b)return;const o=JSON.parse(b);KEYS.forEach(k=>{if(o[k]===null)localStorage.removeItem(k);else localStorage.setItem(k,o[k]);});localStorage.removeItem(BAK);}
+restore(); // se um teste anterior foi interrompido, devolve tudo
+// pergunta, e o que preparar antes (aqui = lugar marcado; abrir = ponto aberto)
+const Q=[
+{q:'como faço o easter egg do portal de vice city?'},
+{q:'como faço a missão secreta dos bunkers do presidente russo? quero todos os códigos'},
+{q:'como eu encontro o skunk ape?'},
+{q:'como pego a faca amaldiçoada do farol?'},
+{q:'como eu luto contra o satanás?'},
+{q:'como eu acho o cachorro do jet ski e a ilha dos cachorros?'},
+{q:'como faço a abdução do OVNI e o resgate do alien?'},
+{q:'como faço a missão The Final Flush dos No Flushers?'},
+{q:'onde fica o apartamento do Dexter e o que tem lá?'},
+{q:'onde pego a metralhadora do Scarface?'},
+{q:'como pego o boné do Mario e do Luigi?'},
+{q:'onde compro o chapéu do Arthur Morgan?'},
+{q:'como faço o easter egg do caranguejo gigante?'},
+{q:'o que acontece na Hyde Island?'},
+{q:'onde pego o carro verde do Paul Walker?'},
+{q:'qual é o easter egg do ovo na torre de rádio?'},
+{q:'como faço as instalações Burg debaixo d\'água?'},
+{q:'o que é o monumento dos cavalos que faz o controle vibrar?'},
+{q:'como libero o troféu do Ocean View bebendo drink?'},
+{q:'como faço o easter egg do Michael Jackson no GTA 6?'},
+{q:'tem algum easter egg perto de onde eu estou?',aqui:{x:558.7,y:445.2}},
+{q:'como eu faço esse aqui?',abrir:'easter-egg-099'},
+{q:'quais easter eggs de fantasma tem no jogo?'},
+{q:'marca todos os easter eggs no mapa'},
+{q:'tira as marcações'}
+];
+let RES=[],W=null;
+function wait(fn,ms){return new Promise((ok,no)=>{const t0=Date.now();(function f(){let v;try{v=fn()}catch(e){}if(v)return ok(v);if(Date.now()-t0>ms)return no(new Error('tempo esgotado'));setTimeout(f,400)})()})}
+async function one(item,n){
+  const w=W,ev=s=>w.eval(s);
+  ev("CHAT.length=0;chatSave();document.querySelector('#thread').innerHTML='';clearAIView()");
+  if(item.aqui)ev(`S.here=${JSON.stringify(item.aqui)};save();drawHere()`);else ev('S.here=null;save();drawHere()');
+  if(item.abrir)ev(`openItem('${item.abrir}')`);else ev('selId=null');
+  ev("tab('ia')");
+  const d=w.document;d.querySelector('#msg').value=item.q;d.querySelector('#send').click();
+  await sleep(800);
+  await wait(()=>!ev('busy'),150000);
+  await sleep(500);
+  const ms=[...d.querySelectorAll('#thread .m')];
+  const ans=ms.filter(m=>m.classList.contains('a')).map(m=>m.innerText).join('\n\n');
+  const st=ms.filter(m=>m.classList.contains('s')).map(m=>m.innerText).join(' | ');
+  const ids=ev('F.ids?[...F.ids]:[]'),rt=ev('route.map(s=>s.id+" = "+(s.fazer||""))');
+  const by=ev('BY');
+  return {n:n+1,pergunta:item.q,preparo:item.aqui?'lugar marcado':item.abrir?'ponto aberto '+item.abrir:'',
+    resposta:ans.slice(0,6000),status:st.slice(0,600),
+    marcados_total:ids.length,marcados:ids.slice(0,40).map(i=>i+' | '+(by[i]?by[i].n:'?')),roteiro:rt.slice(0,40)};
+}
+$('#go').onclick=async()=>{
+  if(!localStorage.getItem('lp-key')){$('#st').textContent='Não achei a chave do Gemini no app. Abra o app, cole a chave em Mais → Chave do Gemini e volte aqui.';return;}
+  $('#go').disabled=true;backup();RES=[];
+  const fr=$('#fr');fr.src='index.html?teste='+Date.now();
+  $('#st').textContent='Abrindo o app…';
+  await new Promise(r=>fr.onload=r);W=fr.contentWindow;
+  try{await wait(()=>W.eval('typeof DB!=="undefined"&&DB.length>1000&&typeof ask==="function"'),60000);}catch(e){$('#st').textContent='O app não abriu. Tente de novo.';restore();$('#go').disabled=false;return;}
+  await sleep(1500);
+  for(let i=0;i<Q.length;i++){
+    $('#st').textContent=`Pergunta ${i+1} de ${Q.length}…`;
+    let r;try{r=await one(Q[i],i);}catch(e){r={n:i+1,pergunta:Q[i].q,erro:String(e.message||e)};}
+    RES.push(r);$('#log').textContent+=`${i+1}. ${Q[i].q}\n   → ${(r.resposta||r.erro||'').slice(0,90).replace(/\n/g,' ')}…\n`;
+    if(/cota|limite|429/i.test((r.status||'')+(r.resposta||''))&&/Deu erro/.test(r.status||'')){$('#log').textContent+='\nO Google avisou que acabou a cota grátis. Parei aqui; o resultado até agora já dá para copiar.\n';break;}
+    await sleep(7000);
+  }
+  let ver='';try{ver=W.eval('APP_VER')}catch(e){}
+  fr.src='about:blank';await sleep(1500);restore();
+  const txt='TESTE-IA '+JSON.stringify({versao:ver,data:new Date().toISOString(),resultados:RES});
+  $('#out').value=txt;$('#out').hidden=false;$('#cp').hidden=false;
+  $('#st').textContent=`Pronto: ${RES.length} perguntas. Toque em Copiar resultado e cole na conversa com o Claude.`;
+};
+$('#cp').onclick=async()=>{const t=$('#out').value;try{await navigator.clipboard.writeText(t);$('#cp').textContent='Copiado!';}catch(e){$('#out').focus();$('#out').select();document.execCommand('copy');$('#cp').textContent='Copiado!';}};
+</script></body></html>
