@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 41;
+const APP_VER = 42;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
 const cfg = { get k() { return localStorage.getItem('lp-key') || ''; } };
@@ -595,9 +595,9 @@ PEDIDO: ${q}`;
 /* ---------- pesquisa na internet: o Gemini lê páginas de busca e depois os guias que escolher (ferramenta de URL) ---------- */
 async function webFind(q, terms) {
   const qs = encodeURIComponent('GTA 6 ' + terms);
-  const serp = ['https://www.bing.com/search?q=' + qs, 'https://html.duckduckgo.com/html/?q=' + qs];
-  const j = await gem({ contents: [{ role: 'user', parts: [{ text: 'Estas são páginas de resultado de busca:\n' + serp.join('\n') + '\nLeia as duas e escolha até 3 links de guias de GTA VI (o jogo saiu em 19/11/2026; ignore GTA V, rumores e páginas de antes do lançamento) que respondem a este pedido de um jogador: "' + q + '". Prefira GTABase, PowerPyx, VGC, IGN, GameRant, Shacknews, games.gg, wikis. Responda SOMENTE com JSON {"urls":["https://..."]}' }] }], tools: [{ url_context: {} }], generationConfig: { temperature: 0 } });
-  const urls = ((parse(textOf(j)) || {}).urls || []).filter(u => /^https:\/\//.test(u) && !/bing\.com|duckduckgo\.com|google\.com\/search/.test(u)).slice(0, 3);
+  const serp = ['https://www.bing.com/search?q=' + qs, 'https://html.duckduckgo.com/html/?q=' + qs, 'https://search.brave.com/search?q=' + qs];
+  const j = await gem({ contents: [{ role: 'user', parts: [{ text: 'Estas são páginas de resultado de busca:\n' + serp.join('\n') + '\nLeia essas páginas e escolha até 3 links de guias de GTA VI (o jogo saiu em 19/11/2026; ignore GTA V, rumores e páginas de antes do lançamento) que respondem a este pedido de um jogador: "' + q + '". Prefira GTABase, PowerPyx, VGC, IGN, GameRant, Shacknews, games.gg, wikis. Responda SOMENTE com JSON {"urls":["https://..."]}' }] }], tools: [{ url_context: {} }], generationConfig: { temperature: 0 } });
+  const urls = ((parse(textOf(j)) || {}).urls || []).filter(u => /^https:\/\//.test(u) && !/bing\.com|duckduckgo\.com|search\.brave\.com|google\.com\/search/.test(u)).slice(0, 3);
   LOGX.etapas.push('internet: busca "' + terms + '" -> ' + (urls.join(' , ') || 'nada'));
   return urls;
 }
@@ -709,7 +709,7 @@ async function ask(q, force, img, pointId) {
   if (!cfg.k) { keyHelp(); return; }
   busy = true; $('#send').disabled = true; stMsg = addMsg('s', 'Entendendo o pedido…');
   LOGX = { ia: 'gemini ' + curModel(), chamadas: 0, etapas: [] };
-  const conv = prevs.map(e => e.t === 'u' ? 'Jogador: ' + e.q : 'Assistente: ' + String((e.out && e.out.resposta) || '').slice(0, 600)).join('\n');
+  const conv = ''; // cada pedido é independente (sem histórico da conversa)
   let out = null, src = {}, note = '';
   try {
     // 1. ENTENDER
@@ -729,13 +729,13 @@ async function ask(q, force, img, pointId) {
     const g = guideSearch(Q), guia = /miss|cap[ií]tulo|perd[ií]v|ponto sem volta|hist[oó]ria/i.test(Q) ? { progresso: g.progresso_do_jogador, perdiveis: g.perdiveis_relacionados.slice(0, 10), capitulos: g.capitulos } : null;
     // 3. PESQUISA
     if (u.precisa_pesquisa !== false && busca) {
-      status('Pesquisando na wiki do GTA…');
-      try { const w = await wikiSearch(busca); LOGX.etapas.push('wiki: ' + (w.map(x => x.titulo).join(', ') || 'nada')); if (w.length) src.wiki = w; }
-      catch (e) { LOGX.etapas.push('wiki: erro ' + String(e.message || e).slice(0, 120)); }
-      if (!src.wiki) {
-        status('Pesquisando na internet…');
-        try { const urls = await webFind(Q, busca); if (urls.length) src.web = urls; }
-        catch (e) { LOGX.etapas.push('internet: erro ' + String(e.raw || e.message || e).slice(0, 160)); }
+      status('Pesquisando na internet…');
+      try { const urls = await webFind(Q, busca); if (urls.length) src.web = urls; }
+      catch (e) { LOGX.etapas.push('internet: erro ' + String(e.raw || e.message || e).slice(0, 160)); }
+      if (!src.web) {
+        status('A internet não respondeu. Tentando a wiki do GTA…');
+        try { const w = await wikiSearch(busca); LOGX.etapas.push('wiki: ' + (w.map(x => x.titulo).join(', ') || 'nada')); if (w.length) src.wiki = w; }
+        catch (e) { LOGX.etapas.push('wiki: erro ' + String(e.message || e).slice(0, 120)); }
       }
       if (!src.wiki && !src.web && tipo === 'tutorial') {
         status('Procurando um tutorial no YouTube…');
