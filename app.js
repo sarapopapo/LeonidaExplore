@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const APP_VER = 43;
+const APP_VER = 44;
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(v => { if (v.v > APP_VER && !sessionStorage.getItem('lp-up' + v.v)) { sessionStorage.setItem('lp-up' + v.v, 1); location.replace(location.pathname + '?v=' + v.v); } }).catch(() => { });
 const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
 const cfg = { get k() { return localStorage.getItem('lp-key') || ''; } };
@@ -418,10 +418,11 @@ function renderRouteSaved() {
 /* ---------- ferramentas da IA ---------- */
 function brief(r) { const o = { id: r.i, nome: r.n, tipo: r.t || kname(r.k), categoria: r.k }; if (r.r) o.distrito = r.r; if (r.a) o.area = r.a; if (r.d) o.desc = r.d.slice(0, 420); if (r.c) o.codigo = r.c; if (r.w) o.onde = r.w.slice(0, 180); if (r.g) o.etiquetas = r.g.slice(0, 6); if (r.u) o.ultimate = true; if (S.done[r.i]) o.feito = true; if (r.unc) o.nao_confirmado = true; return o; }
 function placeCtx(pointId) {
+  // o lugar que o jogador marcou no mapa (segurando o dedo) e o ponto que ele abriu: onde é e o que tem perto
   const c = {}, m = d => Math.round(d * 32) + ' m';
-  const near = (x, y) => { const all = DB.map(r => [r, Math.hypot(r.x - x, r.y - y)]).sort((a, b) => a[1] - b[1]); return { perto: all.slice(0, 25).map(([r, d]) => Object.assign(brief(r), { distancia: m(d) })), codigos_mais_perto: all.filter(([r]) => r.c).slice(0, 8).map(([r, d]) => Object.assign(brief(r), { distancia: m(d) })) }; };
-  if (pointId && BY[pointId]) { const r = BY[pointId]; c.ponto_que_o_jogador_abriu_no_mapa = Object.assign(brief(r), { desc: r.d, dica: r.cl, codigo: r.c }); const n = near(r.x, r.y); c.perto_desse_ponto = n.perto.filter(x => x.id !== r.i); c.codigos_perto_desse_ponto = n.codigos_mais_perto; }
-  if (S.here) { const n = near(S.here.x, S.here.y); c.posicao_marcada_pelo_jogador = { distrito: (typeof districtOf === 'function' && districtOf(S.here.x, S.here.y)) || null }; c.perto_do_jogador = n.perto; c.codigos_mais_perto_do_jogador = n.codigos_mais_perto; }
+  const near = (x, y) => DB.map(r => [r, Math.hypot(r.x - x, r.y - y)]).sort((a, b) => a[1] - b[1]).slice(0, 30).map(([r, d]) => Object.assign(brief(r), { distancia: m(d) }));
+  if (S.here) c.lugar_marcado_pelo_jogador = { distrito: (typeof districtOf === 'function' && districtOf(S.here.x, S.here.y)) || null, o_que_tem_perto: near(S.here.x, S.here.y) };
+  if (pointId && BY[pointId]) { const r = BY[pointId]; c.ponto_que_o_jogador_abriu = Object.assign(brief(r), { desc: r.d, dica: r.cl }); c.perto_desse_ponto = near(r.x, r.y).filter(x => x.id !== r.i); }
   return c;
 }
 function nearby(x, y, raio, cats, lim) { const out = []; for (const r of DB) { if (cats && cats.length && !cats.includes(r.k)) continue; const d = Math.hypot(r.x - x, r.y - y); if (d <= raio) out.push([r, d]); } out.sort((a, b) => a[1] - b[1]); return out.slice(0, lim || 50).map(([r, d]) => Object.assign(brief(r), { distancia: +d.toFixed(1) })); }
