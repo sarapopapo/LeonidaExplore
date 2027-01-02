@@ -1,7 +1,7 @@
 /* Leonida Explorer — mapa de GTA VI com IA (Gemini).
    Dados: Open GTA 6 Map e GTADB (CC BY 4.0). Código novo, reconstruído do zero. */
 'use strict';
-const APP_VER = 50;
+const APP_VER = 51;
 
 /* ================= utilidades ================= */
 const $ = s => document.querySelector(s);
@@ -126,7 +126,7 @@ function pass(r) {
   if (F.dist && r.r !== F.dist) return false;
   if (F.notdone && S.done[r.i]) return false;
   if (F.photo && !r.s) return false;
-  if (F.text && !r._h.includes(F.text)) return false;
+  if (F.text && !F.text.split(' ').every(w => r._h.includes(w))) return false; // todas as palavras, em qualquer ordem
   return true;
 }
 function drawAll() {
@@ -167,7 +167,7 @@ function showList(title, rs) {
   fillThumbs($('#lisL'));
 }
 function doSearch() {
-  const t = nrm($('#q').value.trim()); F.text = t; F.ids = null; $('#qX').hidden = !t;
+  const t = nrm($('#q').value.trim()).replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim(); F.text = t; F.ids = null; $('#qX').hidden = !t;
   const list = drawAll();
   if (t) { showList(list.length + ' resultado(s) para "' + $('#q').value.trim() + '"', list); tab('lis'); if (list.length && list.length <= 60) fitTo(list.map(r => r.i)); }
   else showList('Pontos visíveis no mapa: ' + list.length, list);
@@ -300,21 +300,27 @@ function gsOffToday() { const d = new Date(); d.setUTCHours(8, 0, 0, 0); if (d <
 
 // pontos do mapa ligados à pergunta (palavra inteira, plural, peso menor para palavras comuns, séries inteiras)
 const STOP = new Set('onde fica ficam como qual quais que tem pra para com dos das uma um meu minha mais perto quero todos todas me mostra explica sobre isso esse essa ponto pontos mapa marca marcar marque achar acho encontrar jogo faz faca fazer tutorial passo completo preciso pode dar manda favor the and what where how'.split(' '));
-const stem = w => w.length > 4 && /es$/.test(w) && !/(ses|zes)$/.test(w) ? w.slice(0, -2) : w.length > 3 && /s$/.test(w) ? w.slice(0, -1) : w;
+const stem = w => /[oa]es$/.test(w) && w.length > 5 ? w.slice(0, -3) + 'ao' : /eis$/.test(w) && w.length > 5 ? w.slice(0, -3) + 'el' : /ais$/.test(w) && w.length > 5 ? w.slice(0, -3) + 'al' : w.length > 4 && /es$/.test(w) && !/(ses|zes)$/.test(w) ? w.slice(0, -2) : w.length > 3 && /s$/.test(w) ? w.slice(0, -1) : w;
 const TERMN = new Map(); let SERIES = null;
 function retrieve(q) {
   const T = [...new Set(nrm(q).replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(x => x.length > 2 && !STOP.has(x)).map(stem))];
   if (!T.length) return [];
   const RX = {}, rx = t => RX[t] || (RX[t] = new RegExp('(^|[^a-z0-9])' + t));
   for (const t of T) if (!TERMN.has(t)) { let n = 0; const re = rx(t); for (const r of DB) if (re.test(r._h)) n++; TERMN.set(t, n); }
-  const wt = t => { const n = TERMN.get(t) || 0; return n > 400 ? .2 : n > 120 ? .6 : 1; };
+  // peso pela raridade: palavra rara ("portal", "rideout") vale muito, palavra comum ("vice", "city") vale pouco
+  const wt = t => Math.log(DB.length / (1 + (TERMN.get(t) || 0)));
+  // palavra que é nome de categoria (ex.: "armas", "flamingos") puxa os pontos dessa categoria
+  const kboost = {}; for (const t of T) for (const [k, v] of Object.entries(KINDS)) if (rx(t).test(nrm(v.pt + ' ' + (v.en || '')))) kboost[k] = (kboost[k] || 0) + 2;
   const sc = [];
-  for (const r of DB) { let s = 0; for (const t of T) { const re = rx(t); if (re.test(r._n)) s += 3 * wt(t); else if (re.test(r._h)) s += wt(t); } if (s >= .9) sc.push([r, s]); }
-  const top = sc.sort((a, b) => b[1] - a[1]).slice(0, 25).map(x => x[0]);
+  for (const r of DB) { let s = 0; for (const t of T) { const re = rx(t); if (re.test(r._n)) s += 2 * wt(t); else if (re.test(r._h)) s += wt(t); } if (kboost[r.k]) s += kboost[r.k]; if (s >= 1.5) sc.push([r, s]); }
+  sc.sort((a, b) => b[1] - a[1]);
+  const top = sc.slice(0, 25), best = top.length ? top[0][1] : 0;
   if (!SERIES) { SERIES = {}; for (const r of DB) { const k = ptype(r.i); if (k !== r.i) (SERIES[k] || (SERIES[k] = [])).push(r); } }
   const out = [], seen = new Set(), add = r => { if (!seen.has(r.i)) { seen.add(r.i); out.push(r); } };
-  top.forEach((r, n) => { add(r); const g = SERIES[ptype(r.i)]; if (g && g.length >= 3 && g.length <= 30 && n < 15) g.slice().sort((a, b) => a.i.localeCompare(b.i, undefined, { numeric: true })).forEach(add); });
-  return out.slice(0, 45);
+  for (const [r, s] of top) { add(r); const g = SERIES[ptype(r.i)]; if (s >= best * .5 && g && g.length >= 3 && g.length <= 30) g.slice().sort((a, b) => a.i.localeCompare(b.i, undefined, { numeric: true })).forEach(add); }
+  // séries inteiras que têm a palavra rara no código (ex.: as 14 paradas "vice-city-portal")
+  for (const t of T) if (wt(t) > 5) for (const [k, g] of Object.entries(SERIES)) if (g.length <= 30 && rx(t).test(k.replace(/-/g, ' '))) g.forEach(add);
+  return out.slice(0, 50);
 }
 const brief = r => { const o = { id: r.i, nome: r.n, tipo: r.t || kname(r.k), regiao: r.r }; if (r.a) o.area = r.a; if (r.d) o.desc = r.d.slice(0, 600); if (r.c) o.codigo = r.c; if (r.w) o.onde = r.w; if (S.done[r.i]) o.feito = true; return o; };
 function placeCtx(pointId) { // onde você marcou / o ponto que abriu, e o que tem perto
@@ -327,17 +333,20 @@ function placeCtx(pointId) { // onde você marcou / o ponto que abriu, e o que t
 // liga um nome citado pela IA a um ponto que existe na base
 function matchPlace(name) {
   const w = nrm(name).replace(/[^a-z0-9]+/g, ' ').trim(); if (w.length < 3) return [];
-  const toks = w.split(' ').filter(t => t.length > 2);
-  let best = [], bs = 0;
+  const qt = w.split(' ').filter(t => t.length > 2);
+  let cand = [], bs = 0;
   for (const r of DB) {
     const n = r._n; let s = 0;
-    if (n === w) s = 10; else if (w.length >= 5 && (n.includes(w) || (n.length >= 5 && w.includes(n)))) s = 7;
-    else if (toks.length) { const hit = toks.filter(t => n.split(' ').includes(t)).length; s = hit / toks.length >= .75 && hit >= 2 ? 6 * hit / toks.length : 0; }
-    if (s > bs) { bs = s; best = [r]; } else if (s && s === bs) best.push(r);
+    if (n === w) s = 10;
+    else if (w.length >= 5 && (n.includes(w) || (n.length >= 5 && w.includes(n)))) s = 8;
+    else if (qt.length >= 2) { const nt = n.split(' ').filter(t => t.length > 2), hit = qt.filter(t => nt.includes(t)).length; if (hit >= 2 && hit / Math.min(qt.length, nt.length) >= .66) s = 5 + hit - Math.abs(nt.length - qt.length) * .1; }
+    if (s) cand.push([r, s]); if (s > bs) bs = s;
   }
+  const best = cand.filter(([r, s]) => bs >= 8 ? s >= 8 : Math.abs(s - bs) < 1e-9).map(c => c[0]);
   if (bs < 6) return [];
   const uniq = []; for (const r of best) if (!uniq.some(u => Math.hypot(u.x - r.x, u.y - r.y) < 6)) uniq.push(r);
-  return bs >= 10 ? uniq.slice(0, 8) : uniq.length === 1 ? uniq : [];
+  if (bs >= 8 && w.length >= 5 && uniq.length <= 15) return uniq; // mesmo nome em vários lugares (filiais de uma rede)
+  return uniq.length === 1 ? uniq : [];
 }
 function splitAns(t) { // texto livre + bloco ```json no fim com o que marcar
   t = String(t || ''); let js = {}, txt = t; const k = t.lastIndexOf('```json');
@@ -400,7 +409,7 @@ async function ask(q, img, pointId) {
   } catch (e) {
     if (stMsg) { stMsg.remove(); stMsg = null; }
     LOG.erro = String(e.message || e); logPush(LOG);
-    if (e.code === 'nokey') { addMsg('s', e.message); keyHelp(); } else addMsg('s', 'Deu erro: ' + (e.message || e));
+    if (e.code === 'nokey') { if (KEY()) addMsg('s', 'O Google recusou a sua chave do Gemini. Crie uma nova em aistudio.google.com/apikey e cole em Mais → Chave do Gemini.'); else keyHelp(); } else addMsg('s', 'Deu erro: ' + (e.message || e));
   } finally { busy = false; $('#send').disabled = false; }
 }
 function show(out, q) {
@@ -417,7 +426,7 @@ function show(out, q) {
     const ch = document.createElement('div'); ch.className = 'chips';
     ch.innerHTML = ids.slice(0, 30).map(i => `<button class="chip" data-open="${esc(i)}">${esc(BY[i].n)}</button>`).join('') + `<button class="chip" data-all="1">Mostrar o mapa todo de novo</button>`;
     d.appendChild(ch);
-  } else renderRoute();
+  } else { if (F.ids) { F.ids = null; drawAll(); } renderRoute(); } // resposta sem marcações: tira as marcações da pergunta anterior
   if ((out.faltando || []).length) { const p = document.createElement('div'); p.className = 'chips mute'; p.textContent = 'Não achei no mapa do app: ' + out.faltando.join(', '); d.appendChild(p); }
   if ((out.fontes || []).length) { const s = document.createElement('div'); s.className = 'srcs'; s.innerHTML = 'Fontes: ' + out.fontes.map(f => /^https:\/\//.test(f.url) ? `<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.titulo)}</a>` : '').join(''); d.appendChild(s); }
 }
